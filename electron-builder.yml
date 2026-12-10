@@ -1,0 +1,9 @@
+appId: com.grcodemonkey.claude-center
+productName: Claude Center
+directories:
+  output: dist
+files:
+  - out/**
+mac:
+  target: dir
+  identity: null # no signing, no keychain lookup

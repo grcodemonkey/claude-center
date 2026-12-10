@@ -178,7 +178,7 @@ Install: npm install
 Dev:     npm run dev
 Test:    npm test
 Lint:    npm run lint
-Build:   npm run build && npm run package   # makes dist/Claude Center.app
+Build:   npm run build && npm run package   # makes dist/mac-arm64/Claude Center.app
 ```
 
 Gate tests run with Node's test runner: `node --test ~/.claude/hooks/plan-gate.test.mjs`.

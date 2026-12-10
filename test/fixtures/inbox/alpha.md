@@ -1,7 +1,7 @@
-# Staff admin login by email link
+# Sign in by email link
 
 ## Context
-Staff share one admin password today. Each staff member should sign in with a one-time link sent to their own
+Users share one admin password today. Each user should sign in with a one-time link sent to their own
 email, so we can remove the shared password and see who changed what.
 
 ## Approach
@@ -22,12 +22,12 @@ Tokens look like `<sessionId>.<hmac>`.
 
 ## Risks
 - [high] A forwarded email lets another person sign in until the link expires.
-- [low] Some staff mail filters delay the email by a few minutes.
+- [low] Some mail filters delay the email by a few minutes.
 
 ## Open questions
 - How long is a link valid? — Recommended: 15 minutes, as in the Approach.
 - Do we keep the shared password as a fallback? — Recommended: no, remove it in the same release.
 
 ## Recommendations
-- Log every sign-in with the staff email and IP address.
-- Tell staff about the change one day before the release.
+- Log every sign-in with the user email and IP address.
+- Tell users about the change one day before the release.

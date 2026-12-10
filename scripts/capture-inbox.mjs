@@ -30,11 +30,11 @@ const put = (p, body) => {
 };
 const fixture = (f) => readFileSync(join(root, "test", "fixtures", "inbox", f));
 const sessions = [
-  { name: "MomsBloom", status: "idle", since: min(12), plan: "momsbloom.md" },
-  { name: "Fairspace", status: "idle", since: min(5), plan: "fairspace.md" },
-  { name: "Bike GR", status: "idle", since: min(3), plan: "bikegr.md" },
-  { name: "Jens", status: "busy", since: min(20) },
-  { name: "Basecamp", status: "idle", since: min(40) },
+  { name: "Project Alpha", status: "idle", since: min(12), plan: "alpha.md" },
+  { name: "Project Beta", status: "idle", since: min(5), plan: "beta.md" },
+  { name: "Project Gamma", status: "idle", since: min(3), plan: "gamma.md" },
+  { name: "Project Delta", status: "busy", since: min(20) },
+  { name: "Project Epsilon", status: "idle", since: min(40) },
 ];
 sessions.forEach((s, i) => {
   const cwd = `/work/${s.name.toLowerCase().replace(/\W/g, "")}`;
@@ -67,11 +67,11 @@ try {
     const focused = () => page.evaluate(() => ({ id: document.activeElement?.id, text: document.activeElement?.textContent ?? "" }));
 
     // Sidebar and card match the fixture.
-    await page.getByText("MomsBloom · Staff admin login by email link").waitFor();
+    await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 3", "WORKING · 2", "Plan gate · 12 min", "Jens", "working · 20 min", "Basecamp", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 3", "WORKING · 2", "Plan gate · 12 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `sidebar shows "${t}"`);
-    assert.ok(side.indexOf("MomsBloom") < side.indexOf("Fairspace") && side.indexOf("Fairspace") < side.indexOf("Bike GR"), "oldest stop first");
+    assert.ok(side.indexOf("Project Alpha") < side.indexOf("Project Beta") && side.indexOf("Project Beta") < side.indexOf("Project Gamma"), "oldest stop first");
     assert.equal(await page.locator("nav li button").count(), 3, "only waiting rows are buttons");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
@@ -80,7 +80,7 @@ try {
 
     // Tab only: a sidebar row first, then Open full plan.
     await page.keyboard.press("Tab");
-    assert.ok((await focused()).text.includes("MomsBloom"), "first Tab reaches a sidebar row");
+    assert.ok((await focused()).text.includes("Project Alpha"), "first Tab reaches a sidebar row");
     for (let i = 0; i < 10 && (await focused()).id !== "open-plan"; i++) await page.keyboard.press("Tab");
     assert.equal((await focused()).id, "open-plan", "Tab reaches Open full plan");
     await page.screenshot({ path: shot("4-keyboard-focus-after") });
@@ -111,17 +111,16 @@ try {
     assert.deepEqual(await app.evaluate(() => globalThis.opened), [
       "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html",
     ]);
-    await page.keyboard.press("Escape");
 
-    // Enter on a sidebar row selects it (Shift+Tab back to the Fairspace row).
-    await page.locator("#open-plan").focus();
-    for (let i = 0; i < 10 && !(await focused()).text.includes("Fairspace"); i++) await page.keyboard.press("Shift+Tab");
+    // With the plan view open, Enter on another sidebar row (Shift+Tab back to it) shows that Session's card.
+    for (let i = 0; i < 10 && !(await focused()).text.includes("Project Beta"); i++) await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Enter");
     await page.getByText("Plan has no fixed sections").waitFor();
+    assert.equal(await page.locator(".plan-view").count(), 0, "a new selection shows its card, not the plan view");
     assert.ok((await text("main")).includes("Open full plan"));
     await page.locator("main").screenshot({ path: shot("3-no-fixed-sections-after") });
 
-    await page.getByRole("button", { name: /Bike GR/ }).click();
+    await page.getByRole("button", { name: /Project Gamma/ }).click();
     await page.getByText("No recommended answer").waitFor();
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());

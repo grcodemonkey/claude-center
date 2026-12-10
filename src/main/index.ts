@@ -22,7 +22,7 @@ function createWindow(): void {
   // The preload gives window.api to any page in this window, so it never loads another page.
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith("https:")) shell.openExternal(url);
+    if (url.startsWith("https:")) shell.openExternal(url).catch(() => {}); // no browser: nothing to do
     return { action: "deny" };
   });
 }

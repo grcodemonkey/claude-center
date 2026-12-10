@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { sendDecision, type DecisionInput } from "./decision-sender";
+import { sendForSession, type DecisionRequest } from "./decision-sender";
 import { listSessions, watchSessions } from "./session-reader";
 
 export const mainWindowOptions = {
@@ -30,7 +30,7 @@ function createWindow(): void {
 let stopWatching: (() => void) | undefined;
 
 app.whenReady().then(() => {
-  ipcMain.handle("decision:send", (_e, input: DecisionInput) => sendDecision(input));
+  ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
   ipcMain.handle("decision:copy-go-open-warp", async () => {
     clipboard.writeText("go");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionView } from "../../main/session-types";
-import { DecisionCard } from "./DecisionCard";
+import type { DecisionRequest } from "../../preload/index.d";
+import { DecisionCard, type CardStatus } from "./DecisionCard";
 import { PlanView } from "./PlanView";
 import { Sidebar } from "./Sidebar";
 
@@ -29,11 +30,46 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
+  // A sent card stays (a snapshot of its view) until its Session leaves idle or exits: a go record clears the
+  // Gate stop at once, and an unreachable Session never moves.
+  const [sent, setSent] = useState<Record<string, { view: SessionView; status: "sent" | "unreachable" }>>({});
+  // Replies and the first plan hash shown, per card (sessionId + ":" + sha256).
+  const [replies, setReplies] = useState<Record<string, CardStatus>>({});
+  const [seenSha, setSeenSha] = useState<Record<string, string>>({});
+
+  const idle = (id: string) => sessions.some((s) => s.sessionId === id && s.status === "idle");
+  const stale = Object.keys(sent).filter((id) => !idle(id));
+  if (stale.length) setSent((p) => Object.fromEntries(Object.entries(p).filter(([id]) => idle(id)))); // render-time adjust
+
   // Oldest stop first; a Session with no time goes last.
   const since = (s: SessionView) => s.statusSince ?? Number.MAX_SAFE_INTEGER;
-  const waiting = sessions.filter((s) => s.gateStop && s.plan).sort((a, b) => since(a) - since(b));
-  const working = sessions.filter((s) => !s.gateStop);
+  const waiting = sessions
+    .map((s) => (sent[s.sessionId] && idle(s.sessionId) ? sent[s.sessionId].view : s))
+    .filter((s) => s.gateStop && s.plan)
+    .sort((a, b) => since(a) - since(b));
+  const working = sessions.filter((s) => !waiting.some((w) => w.sessionId === s.sessionId)); // a snapshot is not also working
   const selected = waiting.find((s) => s.sessionId === selectedId) ?? waiting[0];
+
+  // The plan of the shown card changed under it (a rewrite while Jeremy reads): say so on the new card.
+  const isWaiting = (id: string) => waiting.some((w) => w.sessionId === id);
+  if (Object.keys(seenSha).some((id) => !isWaiting(id))) setSeenSha((p) => Object.fromEntries(Object.entries(p).filter(([id]) => isWaiting(id))));
+  const shownSha = selected?.plan?.sha256;
+  if (selected && shownSha && !seenSha[selected.sessionId]) setSeenSha((p) => ({ ...p, [selected.sessionId]: shownSha }));
+  const planChanged = !!selected && !!seenSha[selected.sessionId] && seenSha[selected.sessionId] !== shownSha;
+
+  const send = async (view: SessionView, req: DecisionRequest) => {
+    const key = `${view.sessionId}:${req.planSha256}`;
+    setReplies((p) => ({ ...p, [key]: "pending" }));
+    let status: CardStatus;
+    try {
+      status = (await window.api.send(req)).status;
+    } catch (e) {
+      console.warn("send failed", e);
+      status = "error";
+    }
+    setReplies((p) => ({ ...p, [key]: status }));
+    if (status === "sent" || status === "unreachable") setSent((p) => ({ ...p, [view.sessionId]: { view, status } }));
+  };
 
   const showPlan = !!selected && planFor === selected.sessionId;
   const back = useCallback(() => {
@@ -56,7 +92,18 @@ export default function App() {
         ) : showPlan ? (
           <PlanView markdown={selected.plan.markdown} onBack={back} />
         ) : (
-          <DecisionCard session={{ ...selected, plan: selected.plan }} now={now} onOpenPlan={() => setPlanFor(selected.sessionId)} />
+          <DecisionCard
+            key={`${selected.sessionId}:${selected.plan.sha256}`}
+            session={{ ...selected, plan: selected.plan }}
+            now={now}
+            onOpenPlan={() => setPlanFor(selected.sessionId)}
+            onSend={(req) => void send(selected, req)}
+            status={
+              sent[selected.sessionId]?.status ??
+              replies[`${selected.sessionId}:${selected.plan.sha256}`] ??
+              (planChanged ? "plan-changed" : null)
+            }
+          />
         )}
       </main>
     </div>

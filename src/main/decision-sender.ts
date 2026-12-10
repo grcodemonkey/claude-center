@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import type { SessionView } from "./session-types";
 
 export type DecisionKind = "go" | "ask" | "modify";
 
@@ -18,13 +19,15 @@ export interface DecisionRecord {
 }
 
 export interface DecisionInput extends Omit<DecisionRecord, "at"> {
-  socketPath: string;
+  /** null = the Session has no Inbox socket: write the record, report unreachable. */
+  socketPath: string | null;
 }
 
-export interface SendResult {
-  status: "sent" | "unreachable";
-  recordPath: string;
-}
+/** What the renderer may send. Main takes planPath and the socket from its own Session view. */
+export type DecisionRequest = Pick<DecisionRecord, "sessionId" | "decision" | "planSha256" | "overrides" | "text">;
+
+export type Delivered = { status: "sent" | "unreachable"; recordPath: string };
+export type SendResult = Delivered | { status: "not-waiting" | "plan-changed" };
 
 export const defaultDecisionsDir = (): string => join(homedir(), ".claude-center", "decisions");
 
@@ -47,6 +50,7 @@ function validate(r: Omit<DecisionRecord, "at">): void {
   if (r.text !== null && (typeof r.text !== "string" || Buffer.byteLength(r.text) > 65536)) {
     throw new Error("text must be a string of at most 64 KB");
   }
+  if (Buffer.byteLength(JSON.stringify(r.overrides)) > 65536) throw new Error("overrides must be at most 64 KB");
 }
 
 function validateSocket(p: string): void {
@@ -95,8 +99,8 @@ export function sendWake(socketPath: string, text: string): Promise<"sent" | "un
 export async function sendDecision(
   input: DecisionInput,
   dir: string = defaultDecisionsDir(),
-): Promise<SendResult> {
-  validateSocket(input.socketPath); // before any write
+): Promise<Delivered> {
+  if (input.socketPath !== null) validateSocket(input.socketPath); // before any write
   // Named fields only: extra keys from the renderer must not reach the record.
   const recordPath = await writeDecisionRecord(dir, {
     sessionId: input.sessionId,
@@ -108,6 +112,31 @@ export async function sendDecision(
     at: new Date().toISOString(),
   });
   // "sent" means flushed to the socket, not read by Claude.
-  const status = await sendWake(input.socketPath, wakeMessage(input.decision, recordPath, input.planPath));
+  const status =
+    input.socketPath === null ? "unreachable" : await sendWake(input.socketPath, wakeMessage(input.decision, recordPath, input.planPath));
   return { status, recordPath };
+}
+
+/** The IPC entry: trust only the Session view main just read, never renderer paths. Refusals write nothing. */
+export async function sendForSession(
+  req: DecisionRequest,
+  views: SessionView[],
+  dir: string = defaultDecisionsDir(),
+): Promise<SendResult> {
+  const view = views.find((v) => v.sessionId === req?.sessionId);
+  if (!view?.gateStop || !view.plan) return { status: "not-waiting" };
+  // Same listSessions() read as the stop check, so no second file read; the gate checks the hash again.
+  if (req.planSha256 !== view.plan.sha256) return { status: "plan-changed" };
+  return sendDecision(
+    {
+      sessionId: req.sessionId,
+      decision: req.decision,
+      planSha256: req.planSha256,
+      overrides: req.overrides,
+      text: req.text,
+      planPath: view.planPath,
+      socketPath: view.messagingSocketPath,
+    },
+    dir,
+  );
 }

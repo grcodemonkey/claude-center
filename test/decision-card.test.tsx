@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { SessionView } from "../src/main/session-types";
 import { DecisionCard, type CardStatus } from "../src/renderer/src/DecisionCard";
+import { ImageChips } from "../src/renderer/src/ImageChips";
 
 type Q = { question: string; recommended: string | null };
 const card = (openQuestions: Q[], status: CardStatus | null = null) => {
@@ -36,4 +37,17 @@ it("shows the status line and locks a sent card", () => {
   expect(html).toContain("Copy go and open Warp");
   expect(goButton(html)).toContain("disabled");
   expect(card([], "plan-changed")).toContain("The plan changed after you read it. Read it again, then decide.");
+});
+
+it("shows a chip with a thumbnail and a remove button per pasted image, and the refusal line", () => {
+  const files = [new File(["a"], "a.png", { type: "image/png" }), new File(["b"], "b.jpg", { type: "image/jpeg" })];
+  const html = renderToStaticMarkup(<ImageChips images={files} note="Only PNG and JPEG images can be pasted." disabled={false} onRemove={() => {}} />);
+  expect(html.match(/class="image-chip"/g)).toHaveLength(2);
+  expect(html).toMatch(/<img src="blob:[^"]+" alt=""\/>/);
+  expect(html).toContain('aria-label="Remove image 1"');
+  expect(html).toContain('aria-label="Remove image 2"');
+  expect(html).toContain('role="status">Only PNG and JPEG images can be pasted.</p>');
+  const none = renderToStaticMarkup(<ImageChips images={[]} note={null} disabled={false} onRemove={() => {}} />);
+  expect(none).not.toContain("image-chip");
+  expect(renderToStaticMarkup(<ImageChips images={files} note={null} disabled onRemove={() => {}} />)).toContain("disabled");
 });

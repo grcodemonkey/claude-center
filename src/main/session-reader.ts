@@ -7,7 +7,7 @@ import type { Session, SessionView } from "./session-types";
 
 export type { Session, SessionView };
 
-export type GatePlanFile = ParsedGatePlan & { path: string; mtimeMs: number };
+export type GatePlanFile = ParsedGatePlan & { path: string; mtimeMs: number; markdown: string };
 // Gate rules this reader does not copy: permission_mode "plan" (the registry has no mode), a sidechain last
 // record (the gate allows it; we only count non-sidechain turns), and the transcript slug for non-BMP or very
 // long paths (the slug rule is inferred; a wrong path reads as "unreadable", which is not a stop).
@@ -27,6 +27,7 @@ export function parseSession(raw: unknown): Session | null {
     name: typeof r.name === "string" && r.name ? r.name : null,
     kind: typeof r.kind === "string" ? r.kind : "",
     status: r.status,
+    statusSince: typeof r.statusUpdatedAt === "number" && Number.isFinite(r.statusUpdatedAt) ? r.statusUpdatedAt : null,
     messagingSocketPath: typeof r.messagingSocketPath === "string" ? r.messagingSocketPath : null,
   };
 }
@@ -141,7 +142,7 @@ function readPlan(path: string): GatePlanFile | null {
   try {
     const mtimeMs = statSync(path).mtimeMs; // stat first: a write between the two reads then looks newer, never older
     const bytes = readFileSync(path); // one read: the hash and the parse use the same bytes
-    return { ...parseGatePlan(bytes), path, mtimeMs };
+    return { ...parseGatePlan(bytes), path, mtimeMs, markdown: bytes.toString("utf8") };
   } catch {
     return null;
   }
@@ -155,13 +156,16 @@ export function listSessions(home = homedir()): SessionView[] {
     if (!isAlive(s.pid)) continue;
     const planPath = gatePlanPath(s.cwd, home);
     let gateStop = false;
+    let plan: GatePlanFile | null = null;
     if (s.status === "idle" && existsSync(planPath)) {
       // Decision record files are named <sessionId>-<ms>.json (decision-sender.ts)
       const records = readJsonFiles(join(home, ".claude-center", "decisions"), `${s.sessionId}-`) as DecisionRecord[];
-      gateStop = isGateStop(s, readPlan(planPath), readTranscriptApproval(transcriptPath(s.cwd, s.sessionId, home)), records);
+      plan = readPlan(planPath);
+      gateStop = isGateStop(s, plan, readTranscriptApproval(transcriptPath(s.cwd, s.sessionId, home)), records);
     }
     const { name, ...rest } = s;
-    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop });
+    // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
+    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null });
   }
   return views;
 }

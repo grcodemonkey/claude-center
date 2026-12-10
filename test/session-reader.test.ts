@@ -19,6 +19,7 @@ type Opts = {
   plan?: boolean;
   turns?: { text: string; at?: string; origin?: string; sidechain?: boolean }[] | null;
   records?: object[];
+  statusUpdatedAt?: unknown;
 };
 
 // Builds a temp HOME with one registry entry, an optional plan, transcript, and records; returns the Gate stop flag.
@@ -31,7 +32,7 @@ function view(o: Opts = {}) {
   };
   put(
     join(home, ".claude", "sessions", "1.json"),
-    JSON.stringify({ pid: o.pid ?? process.pid, sessionId: SID, cwd, status: o.status ?? "idle", kind: "interactive", name: o.name }),
+    JSON.stringify({ pid: o.pid ?? process.pid, sessionId: SID, cwd, status: o.status ?? "idle", kind: "interactive", name: o.name, statusUpdatedAt: o.statusUpdatedAt }),
   );
   put(join(home, ".claude", "sessions", "1.abc.key"), "{not json"); // a .key file must be ignored
   put(join(home, ".claude", "sessions", "bad.json"), JSON.stringify({ pid: "x" })); // bad shape is hidden
@@ -87,5 +88,13 @@ describe("listSessions", () => {
     expect(view({ name: "my-name" })[0].label).toBe("my-name");
     expect(view()[0].label).toBe("proj");
   });
+  it("a Gate stop view carries the plan it read", () => {
+    const plan = view()[0].plan;
+    expect(plan).toMatchObject({ title: "plan", sha256: hash, markdown: PLAN, mtimeMs: PLAN_AT });
+  });
+  it("a non-stop view has no plan", () => expect(view({ status: "busy" })[0].plan).toBeNull());
+  it("statusSince comes from statusUpdatedAt", () => expect(view({ statusUpdatedAt: 1234 })[0].statusSince).toBe(1234));
+  it.each([undefined, "1234", NaN, null])("a missing or bad statusUpdatedAt (%s) gives null", (v) =>
+    expect(view({ statusUpdatedAt: v })[0].statusSince).toBeNull());
   it("returns only the one valid session (key and bad files ignored)", () => expect(view()).toHaveLength(1));
 });

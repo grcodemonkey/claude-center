@@ -74,7 +74,7 @@ describe("listSessions", () => {
   it("a peer go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, origin: "peer" }] })).toBe(true));
   it("a sidechain go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, sidechain: true }] })).toBe(true));
   it("stale plan, typed turn newer, no approval word: Turn end with the last message", () => {
-    const v = view({ turns: [{ text: "what is this?", at: AFTER }], after: [{ type: "assistant", message: { content: [{ type: "text", text: "an answer" + D }] } }] })[0];
+    const v = view({ turns: [{ text: "what is this?", at: AFTER }], after: [{ type: "assistant", uuid: "u-1", message: { content: [{ type: "text", text: "an answer" + D }] } }] })[0];
     expect(v.gateStop).toBe(false);
     expect(v.lastMessage).toBe("an answer" + D);
   });
@@ -114,7 +114,7 @@ describe("listSessions", () => {
   it("returns only the one valid session (key and bad files ignored)", () => expect(view()).toHaveLength(1));
 });
 
-const said = (text: string, over: object = {}) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] }, ...over });
+const said = (text: string, over: object = {}) => ({ type: "assistant", uuid: "u-1", message: { role: "assistant", content: [{ type: "text", text }] }, ...over });
 const toolOnly = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }] } };
 
 describe("lastMessage", () => {
@@ -167,6 +167,13 @@ describe("lastMessage", () => {
       { id: "sess-1:m-1:1", question: "Push now?", options: ["yes", "no"], recommended: "no" },
     ]);
     expect(turnEnd([said("x" + D, { uuid: "m-2" })]).openDecisions[0].id).toBe("sess-1:m-2:0");
+  });
+  it("a message with no uuid is not a Turn end (no stable id)", () =>
+    expect(turnEnd([said("x" + D, { uuid: undefined })]).openDecisions).toEqual([]));
+  it("a long message keeps its Decisions block: the parse reads the full text, the 16 KB cap applies after", () => {
+    const v = turnEnd([said("intro\n".repeat(5000) + D)]);
+    expect(v.openDecisions).toHaveLength(1);
+    expect(v.lastMessage!.endsWith("— Recommended: yes")).toBe(true);
   });
   it("a Gate stop and a busy Session have no Open decisions", () => {
     expect(view({ after: [said("x" + D)] })[0].openDecisions).toEqual([]);

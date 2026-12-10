@@ -32,6 +32,17 @@ describe("parseDecisionsBlock", () => {
     ["a block inside a code fence", "Format:\n```\n## Open decisions\n- Go? — Recommended: yes\n```\n"],
   ])("%s gives no Open decisions", (_, text) => expect(parse(text)).toEqual([]));
 
+  it("Recommended before Options also parses", () =>
+    expect(parse("## Open decisions\n- Push? — Recommended: no — Options: yes / no")[0]).toEqual({
+      id: "s:m:0", question: "Push?", options: ["yes", "no"], recommended: "no",
+    }));
+
+  it("an empty bullet is not a decision, and the ids stay in order", () =>
+    expect(parse("## Open decisions\n- \n- Go? — Recommended: yes").map((d) => d.id)).toEqual(["s:m:0"]));
+
+  it("a code fence that is not closed before the block hides it", () =>
+    expect(parse("```\nlog\n## Open decisions\n- Go? — Recommended: yes")).toEqual([]));
+
   it("a level 3 heading after the block does not end it", () =>
     expect(parse("## Open decisions\n- Go? — Recommended: yes\n### note")).toHaveLength(1));
 });

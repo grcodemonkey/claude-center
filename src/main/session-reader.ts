@@ -227,7 +227,8 @@ export function listSessions(home = homedir()): SessionView[] {
     const { name, ...rest } = s;
     const last = s.status === "idle" && !gateStop ? readLastAssistantMessage(transcriptPath(s.cwd, s.sessionId, home)) : null;
     // A Turn end needs at least one Open decision; any other idle Session goes under Working.
-    const openDecisions = last ? parseDecisionsBlock(last.text, `${s.sessionId}:${last.uuid}`) : [];
+    // No uuid = no stable id (drafts would carry over to the next message), so no Turn end.
+    const openDecisions = last?.uuid ? parseDecisionsBlock(last.text, `${s.sessionId}:${last.uuid}`) : [];
     const lastMessage = openDecisions.length ? keepEnd(last!.text) : null;
     // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
     views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions });

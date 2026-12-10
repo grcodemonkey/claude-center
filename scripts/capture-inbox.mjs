@@ -101,7 +101,7 @@ sessions.forEach((s, i) => {
   const turn = { type: "user", origin: { kind: "human" }, timestamp: new Date(min(60)).toISOString(), message: { content: "plan this please" } };
   // A Turn end also has a last assistant message (a tool_use-only record after it is skipped).
   const reply = s.last && [
-    { type: "assistant", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
+    { type: "assistant", uuid: "zeta-reply", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
     { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "sidechain text" }] } },
   ];
   const lines = [turn, ...(reply || [])].map((r) => JSON.stringify(r) + "\n").join("");

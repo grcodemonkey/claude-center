@@ -13,13 +13,17 @@ export function parseDecisionsBlock(text: string, idPrefix: string): OpenDecisio
   let last = -1;
   for (let i = lines.length - 1; i >= 0 && last < 0; i--) if (/^#{1,2}\s/.test(lines[i])) last = i;
   if (last < 0 || lines[last].replace(/^#{1,2}\s+/, "").trim().toLowerCase() !== "open decisions") return [];
-  return bullets(lines.slice(last + 1)).map((item, n) => {
-    const r = RECOMMENDED.exec(item);
-    const head = r ? item.slice(0, r.index) : item;
-    const recommended = r ? item.slice(r.index + r[0].length).trim() || null : null;
-    const o = OPTIONS.exec(head);
-    const question = (o ? head.slice(0, o.index) : head).trim();
-    const options = o ? head.slice(o.index + o[0].length).split(" / ").map((s) => s.trim()).filter(Boolean) : [];
-    return { id: `${idPrefix}:${n}`, question, options, recommended };
-  });
+  return bullets(lines.slice(last + 1))
+    .map((item) => {
+      // Either order of the two parts: each value runs to the other separator, or to the line end.
+      const r = RECOMMENDED.exec(item);
+      const o = OPTIONS.exec(item);
+      const value = (m: RegExpExecArray | null, other: RegExpExecArray | null) =>
+        m ? item.slice(m.index + m[0].length, other && other.index > m.index ? other.index : undefined).trim() : null;
+      const question = item.slice(0, Math.min(r?.index ?? item.length, o?.index ?? item.length)).trim();
+      const options = value(o, r)?.split(" / ").map((s) => s.trim()).filter(Boolean) ?? [];
+      return { question, options, recommended: value(r, o) || null };
+    })
+    .filter((d) => d.question) // an empty `- ` line is not a decision
+    .map((d, n) => ({ id: `${idPrefix}:${n}`, ...d }));
 }

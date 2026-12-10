@@ -1,22 +1,27 @@
 # Spec: Claude Center
 
-Status: approved 2026-12-09 · Terms: see `../CONTEXT.md`
+Status: approved 2026-12-09 · redesigned around Open decisions 2026-12-10 · Terms: see `../CONTEXT.md`
 Interview, mockups, and spike log: https://claude.ai/artifact/TC5z1aFUwvzdxxaZ1rjTsT
 
 ## Objective
 
-Claude Center is a macOS app for one user (Jeremy). It shows every Gate stop across his Sessions,
-renders the full Gate plan, and lets him answer with a Decision without a visit to Warp.
+Claude Center is a macOS app for one user (Jeremy). It lists every **Open decision** across his
+Sessions and lets him answer them without a visit to Warp. One Session can have many Open decisions.
+
+Why the redesign (2026-12-10): v1 used the Session as its unit. A Turn end card showed only the last
+assistant message and one text box: a copy of Warp with fewer ways to answer. Only Gate stops became
+real choices. The app must show decisions, not prose.
 
 User stories:
 
-- As Jeremy, I see a list of Sessions that wait for me, grouped above the Sessions that work.
-- As Jeremy, I read the Risks, Open questions, and Recommendations of a Gate plan at a glance, and
-  I can open the full plan as rendered markdown.
-- As Jeremy, I click **Go with recommendations**, and Claude continues in that Session.
-- As Jeremy, I override one Open question and keep the other recommended answers.
-- As Jeremy, I send **Ask a question** or **Modify** text, and Claude answers or revises the plan
-  in that Session.
+- As Jeremy, I see the Open decisions of every Session in one list, grouped by Session.
+- As Jeremy, I answer one Open decision with one key: accept the recommended answer, pick an option,
+  write an Override, Ask a question back, or Let Claude decide.
+- As Jeremy, I answer the decisions of a Session in any order. When the last one has an Answer, the
+  Session gets all the Answers in one Wake message and continues.
+- As Jeremy, I see a Gate stop as its Open questions plus one Gate approval (Go / Modify), with the
+  Risks and the full plan one key away.
+- As Jeremy, I do not see the prose of a Session that has no Open decision.
 
 Design constraints (decided in the interview, do not reopen):
 
@@ -27,19 +32,79 @@ Design constraints (decided in the interview, do not reopen):
 | Delivery goes through the Inbox socket. | Spike: an idle Session starts a new turn from a socket message. |
 | The plan gate accepts a Decision record. | Socket messages are `origin.kind: "peer"`; the gate counts only `"human"`. |
 | Protection is against accidental self-approval only. No signing. | Jeremy chose the simple option. |
-| Gate plans use a fixed section format. | The app must parse Risks, Open questions, Recommendations. |
+| Gate plans and Decisions blocks use a fixed format. | The app must parse them without an LLM. |
+| The unit of the inbox is the Open decision, not the Session. | Redesign 2026-12-10. |
+| Answers go to a Session in one batch, when its last Open decision has an Answer. | Claude gets the full picture in one turn. |
+| Extraction is a fallback only, for a Turn end with no Decisions block. | Tokens and trust: the fixed block is free and exact. |
 
 ## System parts
 
 | Module id | Lives in | Responsibility | Depends on |
 | --- | --- | --- | --- |
 | `plan-format` | `~/.claude/CLAUDE.md` plan rules | Fixed sections in every Gate plan | — |
+| `decisions-block` | `~/.claude/CLAUDE.md` | Fixed `## Open decisions` block at the end of a waiting turn | — |
 | `decision-record` | `~/.claude/hooks/plan-gate.mjs`, `~/.claude/settings.json` | Gate accepts a `go` Decision record; Claude may not write records | — |
-| `session-reader` | `claude-center/src/main/` | Find Sessions, detect Gate stops, parse Gate plans | `plan-format` |
-| `decision-sender` | `claude-center/src/main/` | Write Decision records, send Wake messages | `decision-record` |
-| `inbox-ui` | `claude-center/src/renderer/` | Sidebar, Decision card, plan view, actions | `session-reader`, `decision-sender` |
+| `session-reader` | `claude-center/src/main/` | Find Sessions, detect Gate stops and Turn ends, build Open decisions | `plan-format`, `decisions-block` |
+| `extraction` | `claude-center/src/main/` | Find Open decisions in a Turn end with no Decisions block | `session-reader` |
+| `decision-sender` | `claude-center/src/main/` | Compose one Wake message from a batch of Answers; write Decision records | `decision-record` |
+| `inbox-ui` | `claude-center/src/renderer/` | Decision list, Decision card, plan view, Answer drafts | `session-reader`, `decision-sender` |
 
-Build order: `plan-format`, `decision-record` → `session-reader` → `decision-sender` → `inbox-ui`.
+Redesign build order (each one a GitHub issue): `decisions-block-parser` → `gate-plan-split` →
+`batched-answers-wake` → `decision-list-ui` → `llm-extraction-fallback`. Jeremy applies the
+`decisions-block` rule to `~/.claude/CLAUDE.md` before `decisions-block-parser` is tested live.
+
+### `plan-format`
+
+These sections are in the plan rules in `~/.claude/CLAUDE.md`, after **Items**:
+
+```markdown
+## Risks
+- [high] Prod migration runs before merge; it needs its own go
+- [medium] Resend domain is not verified on prod yet
+
+## Open questions
+- Close PR 19 before merge? — Recommended: yes, it duplicates this work
+- Migrate dev, then prod, with separate gos? — Recommended: yes
+
+## Recommendations
+- Email login only; drop the SSO placeholders
+```
+
+Parser rules:
+
+- Sections are found by `##` heading text, case-insensitive.
+- Risk level = `[high]`, `[medium]`, or `[low]` at the line start; no tag = `medium`.
+- An Open question line splits on ` — Recommended: `. A line without it has no recommended answer;
+  that Open decision needs an Override or an Ask.
+- A missing section shows as "none". A plan with none of the three sections still shows; the Gate
+  approval then says "Plan has no fixed sections" and links to the full plan.
+- Summary line = the first paragraph of `## Context`.
+
+### `decisions-block`
+
+Proposed rule for `~/.claude/CLAUDE.md` (Jeremy applies it; see Boundaries):
+
+> **Open decisions.** When you end a turn and wait for Jeremy to choose, end the message with a
+> `## Open decisions` section. One line for each choice, in this form:
+>
+> ```markdown
+> ## Open decisions
+> - Close PR 19 before merge? — Options: yes / no — Recommended: yes
+> - Which name goes on the invoice? — Recommended: Acme Corp
+> ```
+>
+> Every line has ` — Recommended: ` (em dash, with spaces). ` — Options: ` is optional; separate
+> options with ` / `. Put nothing after the block. If no choice waits for Jeremy, leave the block out.
+> Claude Center reads this block. Answers come back in one message, one line per decision.
+
+Parser rules:
+
+- The block is the last `##` section of the last assistant message, found by heading text
+  `Open decisions`, case-insensitive. A heading anywhere else in the message is ignored.
+- Each `- ` line is one Open decision. Split on ` — Recommended: ` first, then on ` — Options: `.
+- Options split on ` / ` and are trimmed. No options = free text with the recommended answer as default.
+- A line without ` — Recommended: ` keeps its question; that Open decision needs an Override or an Ask.
+- An empty block, or a block with no `- ` lines, counts as no block (Extraction may run).
 
 ### `session-reader`
 
@@ -62,41 +127,45 @@ Rules:
    - its Gate plan exists;
    - the plan file is newer than the last typed human turn in the transcript (a Session with no typed turn is not a stop);
    - no `go` Decision record matches the current plan hash.
-5. Session label = the client name. Use `name` from the registry; fall back to the last folder of `cwd`.
+5. A Session is a **Turn end** when it is idle, is not a Gate stop, and its last assistant message has
+   at least one Open decision (from its Decisions block, or from Extraction when it has no block).
+6. Any other Session shows under Working: busy, idle with no assistant message, or idle with no Open decision.
+7. Session label = the client name. Use `name` from the registry; fall back to the last folder of `cwd`.
 
-### `plan-format`
+Open decisions of one Session, in this order:
 
-Add these sections to the plan rules in `~/.claude/CLAUDE.md`, after **Items**:
+| Source | Open decisions | Id |
+| --- | --- | --- |
+| Gate stop | one for each Open question, then the Gate approval | `<sessionId>:<planSha256>:q<n>`, `<sessionId>:<planSha256>:approval` |
+| Turn end with a Decisions block | one for each block line | `<sessionId>:<message uuid>:<n>` |
+| Turn end from Extraction | one for each result, marked `extracted` | `<sessionId>:<message uuid>:x<n>` |
 
-```markdown
-## Risks
-- [high] Prod migration runs before merge; it needs its own go
-- [medium] Resend domain is not verified on prod yet
+The id is stable while the source does not change. When a plan or a message changes, the old ids go,
+and their Answer drafts go with them.
 
-## Open questions
-- Close PR 19 before merge? — Recommended: yes, it duplicates this work
-- Migrate dev, then prod, with separate gos? — Recommended: yes
+### `extraction`
 
-## Recommendations
-- Email login only; drop the SSO placeholders
-```
+Runs only for an idle Session that is not a Gate stop, whose last assistant message has no
+Decisions block. Runs once for each message uuid; the result is cached in memory.
 
-Parser rules:
-
-- Sections are found by `##` heading text, case-insensitive.
-- Risk level = `[high]`, `[medium]`, or `[low]` at the line start; no tag = `medium`.
-- An Open question line splits on ` — Recommended: `. A line without it shows with no recommended
-  answer, and **Go** stays disabled until Jeremy gives an Override.
-- A missing section shows as "none". A plan with none of the three sections still shows; the card
-  then says "Plan has no fixed sections" and links to the full plan.
-- Summary line = the first paragraph of `## Context`.
+- Engine: `claude -p` with `--model haiku`, `--output-format json`, `--json-schema <schema>`,
+  `--no-session-persistence`, and `--setting-sources ""` (no user hooks, no plan gate). The message is
+  sent on stdin. Timeout 30 s.
+- **Verify before build:** that this run writes no `~/.claude/sessions/` entry and fires no user hooks.
+  If it writes a registry entry, the session reader skips entries whose `pid` is a child of the app.
+- Output schema: `{ decisions: [{ question, options?: string[], recommended?: string }] }`.
+- While it runs, the Session shows under "Waiting for you" with "Finding decisions…".
+- Zero results → the Session goes under Working.
+- Error or timeout → the Session shows one Open decision, "Could not read the decisions", with the
+  last message as markdown and an Ask box. This is the only place the app shows prose.
 
 ### `decision-record`
 
 Directory: `~/.claude-center/decisions/` (outside `~/.claude`, so the gate's `PLAN_DIR` allow rule
 does not cover it).
 
-One file per Decision: `<sessionId>-<epoch ms>.json`.
+One file per Decision: `<sessionId>-<epoch ms>.json`. The app writes one only for a batch that has a
+Gate approval.
 
 ```json
 {
@@ -111,8 +180,9 @@ One file per Decision: `<sessionId>-<epoch ms>.json`.
 }
 ```
 
-`decision` is `go`, `ask`, or `modify`. `text` holds the Ask or Modify words. `images` lists the absolute
-paths of the Attachments (empty for a `go`; a `go` with images is refused).
+`decision` is `go` or `modify` (`ask` stays valid for old records). `text` holds the Modify words.
+`overrides` holds every Open question Answer that is not the recommended answer. `images` lists the
+absolute paths of the Attachments (empty for a `go`; a `go` with images is refused).
 
 Attachments: `~/.claude-center/attachments/<sessionId>-<epoch ms>-<n>.<png|jpg>` (dir 0700, files 0600),
 never in `decisions/`. Main checks each image before any file is written: PNG or JPEG by magic bytes
@@ -129,56 +199,70 @@ Write protection (accidental only), in `~/.claude/settings.json` `permissions.de
 - `Edit(~/.claude-center/**)` (it also covers `Write`)
 - `Bash(*claude-center/decisions*)`
 
-Add one line to the plan rules in `~/.claude/CLAUDE.md`: "Never create, edit, or delete files in
+The plan rules in `~/.claude/CLAUDE.md` say: "Never create, edit, or delete files in
 `~/.claude-center/`. Read Decision records there; they are Jeremy's Decisions."
 
 ### `decision-sender`
 
-On a Decision:
+Input: one batch = every Answer for one Session. The renderer sends it only when no Open decision of
+that Session is without an Answer. Main checks this again against the Session's current Open
+decisions; a batch for stale ids is refused ("The decisions changed. Check them again.").
 
-1. Write the Decision record (temp file + rename, so the gate never reads half a file).
+On a batch:
+
+1. If the batch has a Gate approval, write the Decision record (temp file + rename, so the gate never
+   reads half a file).
 2. Connect to `messagingSocketPath` and send one line:
    `{"type":"user","message":{"role":"user","content":"<Wake message>"}}\n`, then close.
    No auth line (optional on macOS). The socket sends no reply.
-3. Mark the card "sent". It leaves the list when the Session becomes `busy`.
-4. If the connect fails, keep the record, show "Session not reachable", and offer
-   **Copy go and open Warp** (copies "go" to the clipboard and activates Warp).
+3. Mark the Session's Open decisions "sent". They leave the list when the Session's status time changes.
+4. If the connect fails, keep the record and the drafts, show "Session not reachable", and offer
+   **Copy answers and open Warp** (copies the Wake message text to the clipboard and activates Warp).
 
 Wake message text (Claude reads it as a peer message, so it points at the record and does not ask
-for trust):
+for trust). First line by batch kind:
 
-- `go`: `Claude Center: Decision record <path> holds Jeremy's go for <planPath>. Read it, apply any
-  overrides, and continue the plan.`
-- `ask`: `Claude Center: Decision record <path> holds a question from Jeremy about <planPath>.
-  Read it and answer. Do not change the plan.`
-- `modify`: `Claude Center: Decision record <path> holds changes from Jeremy for <planPath>.
-  Read it, revise the plan, and stop at the gate again.`
+- Gate approval `go`: `Claude Center: Decision record <path> holds Jeremy's go for <planPath>. Read it, apply the answers below, and continue the plan.`
+- Gate approval `modify`: `Claude Center: Decision record <path> holds changes from Jeremy for <planPath>. Read it, revise the plan, and stop at the gate again.`
+- No Gate approval: `Claude Center: Jeremy answered your open decisions.`
 
-With images, an `ask` or `modify` Wake message ends with: `It has N image(s) from Jeremy: <path>, <path>.
-Read each one.` With no images, the text is as above.
+Then one line for each Open decision, in list order:
+
+```
+1. <question> → <answer>
+2. <question> → Override: <text>
+3. <question> → Ask: <text>  (answer this before you act on it)
+4. <question> → Let Claude decide (your recommendation: <recommended>)
+```
+
+The recommended answer and a picked option both use form 1. With images, the message ends with:
+`It has N image(s) from Jeremy: <path>, <path>. Read each one.` If any line is an Ask, the message
+also ends with: `Answer the Ask lines, then end with a new Open decisions block.`
 
 ### `inbox-ui`
 
-Matches the two mockups in the interview doc.
-
-- Window: sidebar (Waiting for you, then Working) + Decision card.
-- Sidebar: "Waiting for you" lists every Gate stop ("Plan gate") and every Turn end ("Your turn"),
-  oldest first. "Working" lists the other Sessions: busy ones, and idle ones with no assistant message yet.
-- Turn end card: title (`<Session label> · Your turn`), "waiting N min", the last assistant message as
-  safe markdown, and **Ask** (⌘⇧A) with a text box and **Send to session** (⌘↩). The text goes inline in
-  the Wake message (`Claude Center: a message from Jeremy: <text>`). No Decision record is written.
-  Pasted images go only in the Wake text, after a blank line: `It has N image(s) from Jeremy: <paths>. Read each one.`
-- Decision card: title (`<Session label> · <plan title>`), "waiting N min", Risks with a colored
-  dot per level, Open questions with an **Accepted** / **Overridden** chip, Recommendations,
-  **Open full plan**.
-- Actions: **Go with recommendations** (reads **Go with N overrides** when there are overrides),
-  **Ask a question**, **Modify**. Ask and Modify share one text box and a **Send to session** button.
-- Paste: both text boxes (Decision card and Turn end card) take pasted PNG and JPEG images. Each shows as a
-  chip with a thumbnail and a remove button. A refused paste (other type, over 5 MB, a 6th image) shows a
-  line under the chips. Text is still required. The bytes go to main only on Send.
+- Window: **Decision list** on the left, **Decision card** on the right.
+- Decision list: "Waiting for you", then each Session with Open decisions as a group, oldest first.
+  Each group header = Session label, "waiting N min", and "k of n answered". Each row = the question,
+  its draft Answer (or the recommended answer, dimmed), and an `extracted` tag when it came from
+  Extraction. "Working" lists the other Sessions as one line each, with no prose.
+- Decision card (one Open decision):
+  - Open question / Decisions block line: the question, the options as buttons, the recommended
+    answer marked. Answers: **Accept** (⏎), option N (⌘1…⌘9), **Override** (⌘⇧O, text box),
+    **Ask** (⌘⇧A, text box), **Let Claude decide** (⌘⇧D).
+  - Gate approval: plan title, summary, Risks with a colored dot per level, Recommendations,
+    **Open full plan** (⌘⇧P). Answers: **Go** (⌘⏎), **Modify** (⌘⇧M, text box).
+- After an Answer, the selection moves to the next Open decision without an Answer in the same
+  Session. When the Session's last Open decision has an Answer, the app sends the batch and shows
+  "Sent N answers".
+- Drafts: an Answer can be changed until its batch is sent. Drafts live in the renderer and drop when
+  their Open decision id goes.
+- Paste: the Override, Ask, and Modify text boxes take pasted PNG and JPEG images. Each shows as a chip
+  with a thumbnail and a remove button. A refused paste (other type, over 5 MB, a 6th image in the
+  batch) shows a line under the chips. Text is still required. The bytes go to main only on send.
 - Full plan: rendered GitHub-flavored markdown, including tables, in its own pane.
-- Keyboard: every action is reachable without the mouse.
-- No notifications (BlackFlare sends them). App badge = the "Waiting for you" count (Gate stops + Turn ends).
+- Keyboard: every action is reachable without the mouse; ↑/↓ move through Open decisions.
+- No notifications (BlackFlare sends them). App badge = the count of Open decisions without an Answer.
 
 ## Tech Stack
 
@@ -187,7 +271,8 @@ Jeremy reviews as a peer.
 
 - Electron (latest stable), `electron-vite` for build, `electron-builder` for a local `.app`.
 - React 19, `react-markdown` + `remark-gfm` for plan rendering.
-- Node built-ins only in the main process: `net` (Unix socket), `fs.watch`, `crypto`.
+- Node built-ins only in the main process: `net` (Unix socket), `fs.watch`, `crypto`, `child_process`
+  (Extraction runs the installed `claude` CLI).
 - Vitest for unit tests.
 
 ## Commands
@@ -208,10 +293,10 @@ Gate tests run with Node's test runner: `node --test ~/.claude/hooks/plan-gate.t
 claude-center/
   CONTEXT.md            → ubiquitous language
   docs/spec.md          → this spec
-  src/main/             → session-reader, decision-sender (Node, no UI)
+  src/main/             → session-reader, extraction, decision-sender (Node, no UI)
   src/preload/          → typed bridge, the only API the renderer sees
   src/renderer/         → inbox-ui (React)
-  test/                 → Vitest unit tests; fixtures/ holds sample plans and registry files
+  test/                 → Vitest unit tests; fixtures/ holds sample plans, messages, and registry files
 ```
 
 The gate files stay in `~/.claude/hooks/`; they are not in this repo.
@@ -232,16 +317,18 @@ export function isGateStop(
 }
 ```
 
-- Names come from `CONTEXT.md`. Pure functions for parsing and detection; I/O at the edges.
+- Names come from `CONTEXT.md`. Pure functions for parsing, detection, and Wake message text; I/O at the edges.
 - The renderer has no Node access. The preload exposes a small typed API.
 
 ## Testing Strategy
 
 | Level | What | Where |
 | --- | --- | --- |
-| Unit | Plan parser, Gate stop detection, gate path function, Wake message text | `test/*.test.ts` with fixtures |
+| Unit | Plan parser, Decisions block parser, Gate stop and Turn end detection, Open decision ids, gate path function, batched Wake message text | `test/*.test.ts` with fixtures |
+| Unit | Extraction: argument list, schema, output parse, timeout and error paths (fake `claude` binary) | `test/extraction.test.ts` |
 | Unit | Gate: allows a matching `go` record, refuses a stale hash, a wrong session, an `ask` record | `~/.claude/hooks/plan-gate.test.mjs` |
 | Integration | Send a Wake message to a throwaway `claude --bg` Session; check it goes busy and the transcript gets a `peer` record | `test/integration/` (manual run, costs tokens) |
+| Integration | Run Extraction once on a fixture message; check no registry entry and no hook fired | `test/integration/` (manual run, costs tokens) |
 | Manual | End to end in Warp with a throwaway Session, then with one real client Session | checklist in the PR |
 
 ## Boundaries
@@ -251,44 +338,66 @@ export function isGateStop(
 - **Ask first:** any change to `~/.claude/settings.json` or `~/.claude/CLAUDE.md`; a new dependency
   outside the Tech Stack list; any test that sends a message to a client Session.
 - **Never:** send keystrokes to Warp; let the gate accept a socket message as approval; post to
-  ClickUp, Slack, or any outside service; store tokens from `~/.claude/sessions/*.key`.
+  ClickUp, Slack, or any outside service; store tokens from `~/.claude/sessions/*.key`; run
+  Extraction on a Gate stop or on a message that has a Decisions block.
 
 ## Success Criteria
 
-1. With three Sessions open in Warp, one at a Gate stop, the app lists exactly that one under
-   "Waiting for you" within 5 s of the turn end.
-2. The Decision card shows the Risks, Open questions, and Recommendations of a fixed-format plan,
-   and the full plan renders with tables.
-3. **Go** writes a Decision record, the gate then allows the next Edit in that Session, and the
+1. With three Sessions open in Warp, one ending a turn with a Decisions block of three lines, the app
+   lists exactly those three Open decisions under that Session within 5 s of the turn end.
+2. A Gate stop with two Open questions shows three Open decisions: the two questions and the Gate
+   approval. The full plan renders with tables.
+3. Jeremy answers the three Open decisions of a Session in any order, with the keyboard only. The app
+   sends nothing until the third Answer, then sends one Wake message with three lines, and the
    Session goes `busy` within 10 s. Nothing is typed in Warp.
-4. After **Go**, a rewrite of the plan blocks edits again until a new Decision.
-5. A Session at a Gate stop shows as idle to BlackFlare for the whole wait.
-6. A `Write` or `Edit` by Claude to `~/.claude-center/` is refused.
-7. **Modify** text reaches the Session; Claude revises the plan and the Session is a Gate stop again.
+4. **Go** on a Gate approval writes a Decision record, and the gate then allows the next Edit in that Session.
+5. After **Go**, a rewrite of the plan blocks edits again until a new Decision.
+6. A Session that waits at a Gate stop or a Turn end shows as idle to BlackFlare for the whole wait.
+7. A `Write` or `Edit` by Claude to `~/.claude-center/` is refused.
+8. An idle Session whose last message has no Open decision shows only as one line under Working.
+9. A Turn end with questions in prose and no Decisions block shows its Open decisions marked
+   `extracted`, and Extraction leaves no Session in the list.
+10. An Ask Answer reaches the Session; Claude answers it and ends with a new Decisions block.
 
 ## Risks
 
 - [high] The socket protocol is not documented. A Claude Code update can change it. Mitigation: the
-  integration test, and the **Copy go and open Warp** fallback.
+  integration test, and the **Copy answers and open Warp** fallback.
+- [high] Claude forgets the Decisions block on some turns. Mitigation: Extraction.
 - [medium] Claude may treat a peer Wake message with caution. Mitigation: the message points at the
   Decision record, and the `CLAUDE.md` line names those records as Jeremy's Decisions.
 - [medium] The registry format (`~/.claude/sessions/*.json`) is internal. Mitigation: parse
   defensively; an unknown shape hides the Session and logs it.
+- [medium] Extraction misses or invents a decision. Mitigation: the `extracted` tag, and Ask on every
+  Open decision.
+- [medium] `claude -p` may register itself as a Session or fire hooks. Mitigation: verify first (see
+  `extraction`); skip child pids.
+- [low] One hard Open decision holds back the batch. Mitigation: **Let Claude decide**.
 - [low] Bash deny patterns are easy to bypass. Accepted: the threat is accident, not attack.
 
-## Decisions (were open questions, approved 2026-12-09)
+## Decisions
 
-1. **Tech stack.** Decided: Electron + React + TypeScript (above), because every line is in a
-   language you review as a peer, and Node gives the socket and file watching for free. Other choice:
-   SwiftUI with a WebView for the plan: smaller and more native, but Swift code.
-2. **`/work-list` step gos** (dev migrate, prod migrate, merge). The interview assumed they use the
-   same card, but they are chat turns, not Gate plans, so the app cannot detect them. Decided:
-   v1 covers Gate stops only. Later, `/work-list` writes each step go as a small Gate plan in the
-   fixed format, and the app shows it with no change.
-3. **Menu bar or window.** Decided: a normal window with a Dock badge. A menu bar list can come
-   later.
+Approved 2026-12-09:
+
+1. **Tech stack.** Electron + React + TypeScript, because every line is in a language Jeremy reviews
+   as a peer, and Node gives the socket and file watching for free.
+2. **`/work-list` step gos.** v1 covered Gate stops only. With the redesign, `/work-list` ends each
+   step with a Decisions block, and the app shows it with no change.
+3. **Menu bar or window.** A normal window with a Dock badge. A menu bar list can come later.
+
+Approved 2026-12-10 (redesign):
+
+4. **Unit = Open decision.** The inbox lists Open decisions, 0..n per Session, grouped by Session.
+5. **Source = Decisions block, then Extraction.** The fixed block first; an LLM only when it is missing.
+6. **Send when all are answered.** One Wake message per Session, with every Answer.
+7. **Gate stops split.** Each Open question is an Open decision; the Gate approval is one more.
+8. **Extraction engine.** `claude -p` with Haiku, no session persistence, no user settings. No API key.
+9. **Let Claude decide.** An Answer that delegates one decision, so the batch can still go.
+10. **No prose for Working.** An idle Session with no Open decision is one line under Working.
+11. **Turn end Answers write no record.** Only a batch with a Gate approval writes a Decision record.
+12. **Ask stays.** Every Open decision takes an Ask, so the app gives no fewer ways to answer than Warp.
 
 ## Out of Scope
 
-Hosting terminals. Tool-permission prompts. Phone or remote access. Notifications. Signed Decision
-records. Sessions on other machines.
+Hosting terminals. Tool-permission prompts. AskUserQuestion prompts (a pending tool call, not a
+Turn end). Phone or remote access. Notifications. Signed Decision records. Sessions on other machines.

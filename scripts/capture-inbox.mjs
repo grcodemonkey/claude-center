@@ -70,7 +70,7 @@ const zetaServer = createServer((c) => {
   c.on("end", () => zetaLines.push(...data.split("\n").filter(Boolean)));
 });
 await new Promise((r) => zetaServer.listen(zetaSock, r));
-const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\nShould I remove the file store now?";
+const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes";
 const sessions = [
   { name: "Project Alpha", status: "idle", since: min(12), plan: "alpha.md", sock: alphaSock },
   { name: "Project Beta", status: "idle", since: min(5), plan: "beta.md" },
@@ -78,6 +78,7 @@ const sessions = [
   { name: "Project Delta", status: "busy", since: min(20) },
   { name: "Project Epsilon", status: "idle", since: min(40) }, // a new Session: no assistant message, stays under Working
   { name: "Project Zeta", status: "idle", since: min(8), sock: zetaSock, last: ZETA_MESSAGE },
+  { name: "Project Eta", status: "idle", since: min(6), last: "All done. The tests pass." }, // prose with no Decisions block: stays under Working
 ];
 const registry = (s) => ({
   pid: process.pid, // this script, so the reader's liveness check passes
@@ -100,7 +101,7 @@ sessions.forEach((s, i) => {
   const turn = { type: "user", origin: { kind: "human" }, timestamp: new Date(min(60)).toISOString(), message: { content: "plan this please" } };
   // A Turn end also has a last assistant message (a tool_use-only record after it is skipped).
   const reply = s.last && [
-    { type: "assistant", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
+    { type: "assistant", uuid: "zeta-reply", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
     { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "sidechain text" }] } },
   ];
   const lines = [turn, ...(reply || [])].map((r) => JSON.stringify(r) + "\n").join("");
@@ -133,11 +134,12 @@ try {
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 4", "WORKING · 2", "Plan gate · 12 min", "Your turn · 8 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 4", "WORKING · 3", "Plan gate · 12 min", "Your turn · 8 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `sidebar shows "${t}"`);
     const at = (n) => side.indexOf(`Project ${n}`);
     assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma"), "oldest first, Gate stops and Turn ends together");
     assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
+    assert.ok(at("Eta") > side.indexOf("WORKING"), "an idle Session with no Decisions block stays under Working");
     assert.equal(await page.locator("nav li button").count(), 4, "only waiting rows are buttons");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
@@ -361,7 +363,7 @@ try {
     const working = zetaNav.slice(zetaNav.indexOf("WORKING"));
     assert.ok(working.includes("Project Delta") && working.includes("Project Epsilon") && !working.includes("Project Zeta"), "Working has no Turn end");
     const turnCard = await text("main");
-    for (const t of ["waiting 8 min", "Done. I moved the session store to Redis.", "Should I remove the file store now?"])
+    for (const t of ["waiting 8 min", "Done. I moved the session store to Redis.", "Remove the file store now?"])
       assert.ok(turnCard.includes(t), `turn card shows "${t}"`);
     assert.ok(!turnCard.includes("sidechain text"), "a sidechain message is not shown");
     assert.equal(await page.locator("main strong", { hasText: "session store" }).count(), 1, "the message renders as markdown");

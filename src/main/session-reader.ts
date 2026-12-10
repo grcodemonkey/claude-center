@@ -1,6 +1,7 @@
 import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { parseDecisionsBlock } from "./decisions-block";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
 import type { DecisionRecord } from "./decision-sender";
 import type { Session, SessionView } from "./session-types";
@@ -94,7 +95,8 @@ export function readLastHumanTurn(path: string): LastHuman | null {
 
 const TAIL_BYTES = 256 * 1024;
 const MESSAGE_CAP = 16 * 1024;
-const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: string | null }>();
+type LastMessage = { text: string; uuid: string };
+const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: LastMessage | null }>();
 
 /**
  * Text of the last non-sidechain assistant record with text blocks after the last typed human turn; null if none or
@@ -111,6 +113,12 @@ function keepEnd(t: string): string {
 }
 
 export function readLastAssistantText(path: string): string | null {
+  const m = readLastAssistantMessage(path);
+  return m && keepEnd(m.text);
+}
+
+/** Like readLastAssistantText, but the full text (the Decisions block parser needs whole code fences) and the record uuid. */
+export function readLastAssistantMessage(path: string): LastMessage | null {
   let fd: number | undefined;
   try {
     fd = openSync(path, "r");
@@ -122,7 +130,7 @@ export function readLastAssistantText(path: string): string | null {
     readSync(fd, buf, 0, len, st.size - len);
     const lines = buf.toString("utf8").split("\n");
     if (len < st.size) lines.shift(); // the tail starts mid-line
-    let result: string | null = null;
+    let result: LastMessage | null = null;
     for (let i = lines.length - 1; i >= 0 && result === null; i--) {
       let rec;
       try {
@@ -136,7 +144,7 @@ export function readLastAssistantText(path: string): string | null {
       const c = rec.message?.content;
       const texts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text) : [];
       const t = texts.join("\n\n").trim();
-      if (t) result = keepEnd(t);
+      if (t) result = { text: t, uuid: typeof rec.uuid === "string" ? rec.uuid : "" };
     }
     lastTextCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
     return result;
@@ -217,9 +225,13 @@ export function listSessions(home = homedir()): SessionView[] {
       gateStop = isGateStop(s, plan, readLastHumanTurn(transcriptPath(s.cwd, s.sessionId, home)), records);
     }
     const { name, ...rest } = s;
-    const lastMessage = s.status === "idle" && !gateStop ? readLastAssistantText(transcriptPath(s.cwd, s.sessionId, home)) : null;
+    const last = s.status === "idle" && !gateStop ? readLastAssistantMessage(transcriptPath(s.cwd, s.sessionId, home)) : null;
+    // A Turn end needs at least one Open decision; any other idle Session goes under Working.
+    // No uuid = no stable id (drafts would carry over to the next message), so no Turn end.
+    const openDecisions = last?.uuid ? parseDecisionsBlock(last.text, `${s.sessionId}:${last.uuid}`) : [];
+    const lastMessage = openDecisions.length ? keepEnd(last!.text) : null;
     // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
-    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage });
+    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions });
   }
   return views;
 }

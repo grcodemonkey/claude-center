@@ -79,6 +79,21 @@ const thetaServer = createServer((c) => {
   c.on("end", () => thetaLines.push(...data.split("\n").filter(Boolean)));
 });
 await new Promise((r) => thetaServer.listen(thetaSock, r));
+// Iota (a Turn end with a two-line Decisions block) and Kappa (two Plan cards for a multi-select go) too.
+const listenOn = async (name) => {
+  const sock = join(home, name);
+  const lines = [];
+  const server = createServer((c) => {
+    let data = "";
+    c.on("data", (d) => (data += d));
+    c.on("end", () => lines.push(...data.split("\n").filter(Boolean)));
+  });
+  await new Promise((r) => server.listen(sock, r));
+  return { sock, lines, server };
+};
+const iotaIn = await listenOn("i.sock");
+const kappaIn = await listenOn("k.sock");
+const IOTA_MESSAGE = "Moved the **cookie store** to Redis.\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes\n- Keep the old cookie name? — Options: keep / rename — Recommended: keep";
 const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes";
 const sessions = [
   { name: "Project Alpha", status: "idle", since: min(12), plan: "alpha.md", sock: alphaSock },
@@ -89,6 +104,8 @@ const sessions = [
   { name: "Project Zeta", status: "idle", since: min(8), sock: zetaSock, last: ZETA_MESSAGE },
   { name: "Project Eta", status: "idle", since: min(6), last: "All done. The tests pass." }, // prose with no Decisions block: stays under Working
   { name: "Project Theta", status: "idle", since: min(2), sock: thetaSock }, // no Gate stop; its Work list gives three Plan cards
+  { name: "Project Iota", status: "idle", since: min(1), sock: iotaIn.sock, last: IOTA_MESSAGE },
+  { name: "Project Kappa", status: "idle", since: min(1), sock: kappaIn.sock, last: "Planning is done. Two tasks wait for your go." }, // prose only; its Work list gives two Plan cards
 ];
 const registry = (s) => ({
   pid: process.pid, // this script, so the reader's liveness check passes
@@ -111,7 +128,7 @@ sessions.forEach((s, i) => {
   const turn = { type: "user", origin: { kind: "human" }, timestamp: new Date(min(60)).toISOString(), message: { content: "plan this please" } };
   // A Turn end also has a last assistant message (a tool_use-only record after it is skipped).
   const reply = s.last && [
-    { type: "assistant", uuid: "zeta-reply", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
+    { type: "assistant", uuid: `reply-${i}`, isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
     { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "sidechain text" }] } },
   ];
   const lines = [turn, ...(reply || [])].map((r) => JSON.stringify(r) + "\n").join("");
@@ -127,6 +144,7 @@ const workList = (name, sessionId, tasks) => {
   for (const [id, task] of tasks) put(join(dir, `${id}-plan.md`), planMd(id, task));
 };
 workList("demo-list", sessions[7].sessionId, [["DEMO-101", "Add receipt footer"], ["DEMO-102", "Trim image sizes"], ["DEMO-103", "Rename export column"]]);
+workList("multi-list", sessions[9].sessionId, [["DEMO-301", "Add gift wrap option"], ["DEMO-302", "Fix footer spacing"]]);
 workList("orphan-list", "ffffffff-ffff-4fff-8fff-ffffffffffff", [["DEMO-201", "Archive old exports"]]);
 console.log(`fixture HOME: ${home}`);
 
@@ -158,13 +176,13 @@ try {
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 7", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 10", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `deck shows "${t}"`);
     const at = (n) => side.indexOf(`Project ${n}`);
     assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma") && at("Gamma") < at("Theta"), "oldest group first, Gate stops and Turn ends together");
     assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
     assert.ok(at("Eta") > side.indexOf("WORKING"), "an idle Session with no Decisions block stays under Working");
-    assert.equal(await page.locator("nav li button").count(), 8, "only Cards are buttons: 4 + 3 live, 1 under No live Session");
+    assert.equal(await page.locator("nav li button").count(), 11, "only Cards are buttons: 5 + 5 live, 1 under No live Session");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
       assert.ok(card.includes(t), `card shows "${t}"`);
@@ -173,7 +191,7 @@ try {
     // Tab only: a sidebar row first, then Open full plan.
     await page.keyboard.press("Tab");
     assert.ok((await focused()).text.includes("Project Alpha"), "first Tab reaches a sidebar row");
-    for (let i = 0; i < 10 && (await focused()).id !== "open-plan"; i++) await page.keyboard.press("Tab");
+    for (let i = 0; i < 20 && (await focused()).id !== "open-plan"; i++) await page.keyboard.press("Tab");
     assert.equal((await focused()).id, "open-plan", "Tab reaches Open full plan");
     await page.screenshot({ path: shot("4-keyboard-focus-after") });
 
@@ -217,8 +235,8 @@ try {
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());
     writeFileSync(join(opt.out, "badge-count.txt"), `app.getBadgeCount() = ${badge}\n`);
-    // Badge = 3 Gate stops + 1 Turn end + 3 Plan cards of Theta (none held); the Plan card of a Session that is not live is not counted.
-    assert.equal(badge, 7, "Dock badge = Cards not yet sent");
+    // Badge = 3 Gate stops + 2 Turn ends + 3 Plan cards of Theta + 2 of Kappa (none held); the Plan card of a Session that is not live is not counted.
+    assert.equal(badge, 10, "Dock badge = Cards not yet sent");
 
     // ===== #8: Go, Overrides, Ask, and Modify =====
     const [alpha, beta, gamma, delta] = sessions;
@@ -289,10 +307,10 @@ try {
 
     // sent-then-leaves: the "Sent" card stays while Alpha is idle, then leaves when Alpha goes busy.
     await page.waitForTimeout(800); // let the watcher see the record
-    assert.ok((await text("nav")).includes("WAITING FOR YOU · 7"), "the sent card stays while the Session is idle");
+    assert.ok((await text("nav")).includes("WAITING FOR YOU · 10"), "the sent card stays while the Session is idle");
     await page.locator("main").screenshot({ path: shot("6-sent-after") });
     writeFileSync(alpha.file, JSON.stringify(registry({ ...alpha, status: "busy", since: Date.now() })));
-    await page.getByText("WAITING FOR YOU · 6").waitFor();
+    await page.getByText("WAITING FOR YOU · 9").waitFor();
     const nav = await text("nav");
     assert.ok(nav.indexOf("Project Alpha") > nav.indexOf("WORKING"), "Alpha shows under Working");
 
@@ -388,11 +406,21 @@ try {
     const working = zetaNav.slice(zetaNav.indexOf("WORKING"));
     assert.ok(working.includes("Project Delta") && working.includes("Project Epsilon") && !working.includes("Project Zeta"), "Working has no Turn end");
     const turnCard = await text("main");
-    for (const t of ["waiting 8 min", "Done. I moved the session store to Redis.", "Remove the file store now?"])
+    for (const t of ["waiting 8 min", "Remove the file store now?", "Recommended", "Override", "0 of 1 answered"])
       assert.ok(turnCard.includes(t), `turn card shows "${t}"`);
     assert.ok(!turnCard.includes("sidechain text"), "a sidechain message is not shown");
-    assert.equal(await page.locator("main strong", { hasText: "session store" }).count(), 1, "the message renders as markdown");
+    assert.ok(!turnCard.includes("Done. I moved"), "the Block card shows the lines, not the prose");
     await page.locator(".app").screenshot({ path: shot("11-your-turn-selected-after") });
+
+    // ===== #37 part B: L shows the Context tail as markdown; Esc closes it =====
+    await page.keyboard.press("l");
+    await page.locator(".plan-view").waitFor();
+    await waitFocus("back-to-card", "the Context tail pane has focus");
+    assert.equal(await page.locator("main strong", { hasText: "session store" }).count(), 1, "the tail renders as markdown");
+    assert.ok(!(await text("main")).includes("sidechain text"), "a sidechain message is not in the tail");
+    await page.screenshot({ path: shot("19-context-tail-after") });
+    await page.keyboard.press("Escape");
+    await page.locator("#ask").waitFor();
 
     // A Gate stop must use a Decision, never an Ask.
     assert.deepEqual(await page.evaluate((id) => window.api.ask({ sessionId: id, text: "hi" }), beta.sessionId), { status: "not-waiting" });
@@ -424,6 +452,76 @@ try {
     assert.ok(await page.locator("#ask").isDisabled(), "the card locks after Sent");
     writeFileSync(join(opt.out, "ask-wake-line.txt"), zetaLines[0] + "\n");
     await page.locator(".card").screenshot({ path: shot("12-your-turn-sent-after") });
+
+    // ===== #37 part B: Block card, one line by ⏎ and one by ⌘2 =====
+    const iota = sessions[8];
+    await page.getByRole("button", { name: /Project Iota/ }).click();
+    await page.getByText("Project Iota · Your turn").waitFor();
+    assert.equal(await page.locator(".block-lines > li").count(), 2, "one row for each Open decision");
+    assert.ok((await text("main")).includes("0 of 2 answered"));
+    await page.screenshot({ path: shot("20-block-card-after") });
+    await page.keyboard.press("Enter"); // accepts the recommended answer of line 1
+    await page.getByText("1 of 2 answered").waitFor();
+    assert.ok((await text(".block-lines")).includes("Answer: yes"), "⏎ took the recommended answer");
+    assert.equal(iotaIn.lines.length, 0, "the Card does not send before the last line");
+    await page.keyboard.press("Meta+2"); // option 2 of line 2
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    for (let i = 0; i < 20 && iotaIn.lines.length === 0; i++) await page.waitForTimeout(100);
+    assert.equal(iotaIn.lines.length, 1, "one Wake line for the Block card");
+    // copy of blockWakeMessage(...) in src/main/decision-sender.ts
+    assert.deepEqual(JSON.parse(iotaIn.lines[0]), {
+      type: "user",
+      message: {
+        role: "user",
+        content: "Claude Center: Jeremy answered your open decisions.\n1. Remove the file store now? → yes\n2. Keep the old cookie name? → rename",
+      },
+    });
+    assert.equal(records(iota).length, 0, "a Block card writes no Decision record");
+    assert.ok(await page.locator("#ask").isDisabled(), "the Block card locks after Sent");
+    writeFileSync(join(opt.out, "block-wake-line.txt"), iotaIn.lines[0] + "\n");
+    await page.locator(".card").screenshot({ path: shot("21-block-card-sent-after") });
+
+    // ===== #37 part B: multi-select go of two Plan cards =====
+    const kappaWake = () => kappaIn.lines;
+    await page.getByRole("button", { name: /DEMO-301/ }).click();
+    await page.getByRole("heading", { name: "DEMO-301 — Add gift wrap option" }).waitFor();
+    await page.keyboard.press("Space");
+    await page.locator("nav .row.picked").first().waitFor();
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("heading", { name: "DEMO-302 — Fix footer spacing" }).waitFor();
+    await page.keyboard.press("Space");
+    assert.equal(await page.locator("nav .row.picked").count(), 2, "Space marks both Cards in the deck");
+    assert.equal(await page.locator("nav .row.picked .pick").count(), 2, "each mark is readable");
+    assert.equal(await page.locator("#go").innerText().then((t) => t.startsWith("Go 2 selected")), true, "Go names the selection");
+    await page.keyboard.press("Space"); // a second Space takes the Card out again
+    assert.equal(await page.locator("nav .row.picked").count(), 1);
+    await page.keyboard.press("Escape"); // Esc clears the selection
+    await page.waitForFunction(() => document.querySelectorAll("nav .row.picked").length === 0);
+    await page.keyboard.press("Space");
+    await page.keyboard.press("ArrowUp");
+    await page.getByRole("heading", { name: "DEMO-301 — Add gift wrap option" }).waitFor();
+    await page.keyboard.press("Space");
+    assert.equal(await page.locator("nav .row.picked").count(), 2);
+    // L on a Plan card shows its Session's tail; Esc closes only the pane, the selection stays.
+    await page.keyboard.press("l");
+    await waitFocus("back-to-card", "the Context tail pane has focus on a Plan card");
+    assert.ok((await text("main")).includes("Planning is done. Two tasks wait for your go."));
+    await page.keyboard.press("Escape");
+    await page.locator("#go").waitFor();
+    assert.equal(await page.locator("nav .row.picked").count(), 2, "Esc in the pane keeps the selection");
+    await page.screenshot({ path: shot("22-multi-select-after") });
+    assert.equal(kappaWake().length, 0, "nothing sent yet");
+    await page.keyboard.press("g");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    for (let i = 0; i < 30 && kappaWake().length === 0; i++) await page.waitForTimeout(100);
+    await page.waitForTimeout(300);
+    assert.equal(kappaWake().length, 1, "one Wake line for the multi-select go");
+    const multiWake = JSON.parse(kappaWake()[0]).message.content;
+    assert.match(multiWake, /^go DEMO-301, DEMO-302 — Claude Center: Decision records .+wl-multi-list-DEMO-301-\d+\.json, .+wl-multi-list-DEMO-302-\d+\.json\.\n1\. DEMO-301: Keep the old name too\? → no\n2\. DEMO-302: Keep the old name too\? → no$/);
+    assert.equal(readdirSync(decisionsDir).filter((n) => n.startsWith("wl-multi-list-")).length, 2, "one record for each Card");
+    assert.equal(await page.locator("nav .row.picked").count(), 0, "the selection clears after the go");
+    writeFileSync(join(opt.out, "multi-go-wake-line.txt"), kappaWake()[0] + "\n");
+    await page.screenshot({ path: shot("23-multi-select-sent-after") });
 
     // ===== #37 part A: Plan cards, keyboard only =====
     const decisionFiles = () => readdirSync(decisionsDir).filter((n) => n.startsWith("wl-demo-list-"));
@@ -510,5 +608,7 @@ try {
   sockServer.close();
   zetaServer.close();
   thetaServer.close();
+  iotaIn.server.close();
+  kappaIn.server.close();
   if (!opt.keep) rmSync(home, { recursive: true, force: true });
 }

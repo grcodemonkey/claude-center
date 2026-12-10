@@ -3,6 +3,7 @@ import { statSync } from "node:fs";
 import { chmod, lstat, mkdir, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { blockCardId } from "./block-card";
 import type { SessionView } from "./session-types";
 
 export type DecisionKind = "go" | "ask" | "modify";
@@ -260,6 +261,57 @@ export async function askSession(req: TurnAsk, views: SessionView[], attachments
     const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
     const status = await sendWake(view.messagingSocketPath, turnWakeMessage(req.text, paths));
     // No record points at them, so a retry would leave them as orphans.
+    if (status === "unreachable") await Promise.all(paths.map((p) => unlink(p).catch((e) => console.warn("delete attachment failed", p, e))));
+    return { status };
+  } finally {
+    inFlight.delete(view.sessionId);
+  }
+}
+
+/** What the renderer may send for a Block card: only ids and answers. Main takes every question from its own Session view. */
+export type BlockAnswers = {
+  sessionId: string;
+  /** `block:<sessionId>:<message uuid>`; a newer message makes it stale. */
+  cardId: string;
+  answers: { decisionId: string; answer: string }[];
+  images?: ImageInput[];
+};
+export type BlockResult = { status: "sent" | "unreachable" } | { status: "stale" | "not-waiting" | "in-flight" };
+
+/** Question → answer pairs in block order. Every Open decision needs exactly one non-blank answer. Pure; throws on a bad shape. */
+export function blockLines(decisions: { id: string; question: string }[], answers: BlockAnswers["answers"]): { question: string; answer: string }[] {
+  if (!Array.isArray(answers) || !answers.every((a) => typeof a?.decisionId === "string" && typeof a.answer === "string")) {
+    throw new Error("answers must be {decisionId, answer} strings");
+  }
+  if (answers.length !== decisions.length || new Set(answers.map((a) => a.decisionId)).size !== answers.length) {
+    throw new Error("a Block card needs one answer for each Open decision");
+  }
+  return decisions.map((d) => {
+    const a = answers.find((x) => x.decisionId === d.id)?.answer.trim();
+    if (!a || Buffer.byteLength(a) > 65536) throw new Error("each answer must be non-blank and at most 64 KB");
+    return { question: d.question, answer: a };
+  });
+}
+
+/** Spec `decision-sender`: one line, then a numbered line per Open decision, then the image line. Pure. */
+export const blockWakeMessage = (lines: { question: string; answer: string }[], images: string[] = []): string =>
+  `Claude Center: Jeremy answered your open decisions.${lines.map((l, n) => `\n${n + 1}. ${l.question} → ${l.answer}`).join("")}${images.length ? "\n" + imageSentence(images).trim() : ""}`;
+
+/** The IPC entry for a Block card. No Decision record. Same guards as askSession. */
+export async function answerBlock(req: BlockAnswers, views: SessionView[], attachmentsDir: string = defaultAttachmentsDir()): Promise<BlockResult> {
+  if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
+  const images = validateImages(req.images);
+  const view = views.find((v) => v.sessionId === req.sessionId);
+  if (!view || view.openDecisions.length === 0) return { status: "not-waiting" };
+  if (req.cardId !== blockCardId(view.openDecisions)) return { status: "stale" }; // a newer message: its lines are not the ones answered
+  const lines = blockLines(view.openDecisions, req.answers);
+  if (inFlight.has(view.sessionId)) return { status: "in-flight" };
+  inFlight.add(view.sessionId);
+  try {
+    if (view.messagingSocketPath === null) return { status: "unreachable" };
+    validateSocket(view.messagingSocketPath);
+    const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
+    const status = await sendWake(view.messagingSocketPath, blockWakeMessage(lines, paths));
     if (status === "unreachable") await Promise.all(paths.map((p) => unlink(p).catch((e) => console.warn("delete attachment failed", p, e))));
     return { status };
   } finally {

@@ -12,20 +12,28 @@ type Props = {
   now: number;
   /** A short mark per Card key ("Sent", "Held"); a sent Card stays marked until it leaves the deck. */
   marks: Record<string, string>;
+  /** Keys of the Plan cards in the multi-select. */
+  picked?: readonly string[];
   /** The "Waiting for you" count (unsentCardCount). */
   waiting: number;
   onSelect: (key: string) => void;
 };
 
-export function Deck({ deck, selectedKey, now, marks, waiting, onSelect }: Props) {
+export function Deck({ deck, selectedKey, now, marks, waiting, onSelect, picked = [] }: Props) {
   const row = (c: DeckCard, label: string | null) => (
     <li key={c.key}>
-      <button type="button" className="row" aria-current={c.key === selectedKey ? "true" : undefined} onClick={() => onSelect(c.key)}>
+      <button type="button" className={picked.includes(c.key) ? "row picked" : "row"} aria-current={c.key === selectedKey ? "true" : undefined} onClick={() => onSelect(c.key)}>
         <span className="dot waiting" aria-hidden="true" />
         <span className="row-label">
           {label && <span className="visually-hidden">{label}: </span>}
           {c.title}
         </span>
+        {picked.includes(c.key) && (
+          <span className="pick">
+            <span aria-hidden="true">✓</span>
+            <span className="visually-hidden"> In selection</span>
+          </span>
+        )}
         {marks[c.key] && <span className="row-status">{marks[c.key]}</span>}
       </button>
     </li>

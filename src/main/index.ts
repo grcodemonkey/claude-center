@@ -1,9 +1,9 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { askSession, pruneAttachments, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
+import { answerBlock, askSession, pruneAttachments, sendForSession, type BlockAnswers, type DecisionRequest, type TurnAsk } from "./decision-sender";
 import { unsentCardCount } from "./card-count";
 import { copyLineFor, heldCardIds, releaseHeld, sentCardIds, sendPlanDecision, type PlanDecisionRequest } from "./card-sender";
-import { listNoLiveSessionCards, listSessions, watchSessions } from "./session-reader";
+import { contextTailFor, listNoLiveSessionCards, listSessions, watchSessions } from "./session-reader";
 import { planMarkdownFor } from "./work-list-reader";
 
 export const mainWindowOptions = {
@@ -58,6 +58,8 @@ app.whenReady().then(() => {
     }
     return true;
   });
+  ipcMain.handle("session:answer-block", (_e, req: BlockAnswers) => answerBlock(req, listSessions()));
+  ipcMain.handle("session:context-tail", (_e, sessionId: unknown) => contextTailFor(sessionId, listSessions()));
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
   ipcMain.handle("decision:copy-go-open-warp", async () => {

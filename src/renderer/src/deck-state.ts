@@ -1,7 +1,8 @@
 import type { PlanCard, SessionView } from "../../main/session-types";
+import { blockCardId } from "../../main/block-card";
 
-/** One Card on the deck. `key` is the selection key: the Card id for a Plan card, `gate:<sessionId>` or `turn:<sessionId>` otherwise. */
-export type DeckCard = { key: string; kind: "gate" | "turn" | "plan"; title: string; plan?: PlanCard };
+/** One Card on the deck. `key` is the selection key: the Card id for a Plan card, `gate:<sessionId>` or `block:<sessionId>:<message uuid>` otherwise. */
+export type DeckCard = { key: string; kind: "gate" | "block" | "plan"; title: string; plan?: PlanCard };
 export type DeckGroup = { session: SessionView; cards: DeckCard[] };
 export type Deck = { groups: DeckGroup[]; noLive: DeckCard[]; working: SessionView[] };
 
@@ -17,7 +18,7 @@ export function buildDeck(views: SessionView[], noLive: PlanCard[]): Deck {
   for (const s of views) {
     const cards: DeckCard[] = [];
     if (s.gateStop && s.plan) cards.push({ key: `gate:${s.sessionId}`, kind: "gate", title: "Plan gate" });
-    else if (s.lastMessage !== null) cards.push({ key: `turn:${s.sessionId}`, kind: "turn", title: "Your turn" });
+    else if (s.lastMessage !== null) cards.push({ key: blockCardId(s.openDecisions) ?? `block:${s.sessionId}`, kind: "block", title: "Your turn" });
     cards.push(...s.planCards.map(planDeckCard));
     if (cards.length) groups.push({ session: s, cards });
     else working.push(s);

@@ -1,5 +1,6 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
+import { sendDecision, type DecisionInput } from "./decision-sender";
 
 export const mainWindowOptions = {
   title: "Claude Center",
@@ -20,6 +21,13 @@ function createWindow(): void {
 }
 
 app.whenReady().then(() => {
+  ipcMain.handle("decision:send", (_e, input: DecisionInput) => sendDecision(input));
+  // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
+  ipcMain.handle("decision:copy-go-open-warp", async () => {
+    clipboard.writeText("go");
+    const err = await shell.openPath("/Applications/Warp.app"); // returns an error string, never throws
+    if (err) throw new Error(err);
+  });
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

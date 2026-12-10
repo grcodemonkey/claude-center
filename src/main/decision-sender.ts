@@ -27,7 +27,8 @@ export interface DecisionInput extends Omit<DecisionRecord, "at"> {
 export type DecisionRequest = Pick<DecisionRecord, "sessionId" | "decision" | "planSha256" | "overrides" | "text">;
 
 export type Delivered = { status: "sent" | "unreachable"; recordPath: string };
-export type SendResult = Delivered | { status: "not-waiting" | "plan-changed" };
+/** "in-flight" = a send for this Session is still running; the second one is refused. */
+export type SendResult = Delivered | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
 export const defaultDecisionsDir = (): string => join(homedir(), ".claude-center", "decisions");
 
@@ -117,6 +118,8 @@ export async function sendDecision(
   return { status, recordPath };
 }
 
+const inFlight = new Set<string>();
+
 /** The IPC entry: trust only the Session view main just read, never renderer paths. Refusals write nothing. */
 export async function sendForSession(
   req: DecisionRequest,
@@ -127,16 +130,30 @@ export async function sendForSession(
   if (!view?.gateStop || !view.plan) return { status: "not-waiting" };
   // Same listSessions() read as the stop check, so no second file read; the gate checks the hash again.
   if (req.planSha256 !== view.plan.sha256) return { status: "plan-changed" };
-  return sendDecision(
-    {
-      sessionId: req.sessionId,
-      decision: req.decision,
-      planSha256: req.planSha256,
-      overrides: req.overrides,
-      text: req.text,
-      planPath: view.planPath,
-      socketPath: view.messagingSocketPath,
-    },
-    dir,
-  );
+  // Approval rules are checked here too: the renderer is not trusted to enforce them.
+  if (req.decision === "go") {
+    if (req.text !== null) throw new Error("a go has no text");
+    const answered = (q: string) => req.overrides?.some?.((o) => o?.question === q && typeof o.answer === "string" && !!o.answer.trim());
+    if (view.plan.openQuestions.some((q) => q.recommended === null && !answered(q.question))) {
+      throw new Error("a go must answer every question that has no recommended answer");
+    }
+  }
+  if (inFlight.has(view.sessionId)) return { status: "in-flight" };
+  inFlight.add(view.sessionId); // synchronous with the check: a second IPC call sees it
+  try {
+    return await sendDecision(
+      {
+        sessionId: req.sessionId,
+        decision: req.decision,
+        planSha256: req.planSha256,
+        overrides: req.overrides,
+        text: req.text,
+        planPath: view.planPath,
+        socketPath: view.messagingSocketPath,
+      },
+      dir,
+    );
+  } finally {
+    inFlight.delete(view.sessionId);
+  }
 }

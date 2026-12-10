@@ -26,6 +26,7 @@ const STATUS_LINE: Record<CardStatus, string> = {
   unreachable: "Session not reachable",
   "plan-changed": "The plan changed after you read it. Read it again, then decide.",
   "not-waiting": "This Session no longer waits at the gate.",
+  "in-flight": "A Decision for this Session is still on its way.",
   error: "Could not send the Decision.",
 };
 
@@ -65,7 +66,7 @@ export function DecisionCard({ session, now, onOpenPlan, onSend, status = null }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
-      if (e.defaultPrevented) return;
+      if (e.defaultPrevented || e.repeat) return; // a held key must not send twice
       if (e.key === "Escape") return k.close();
       if (!e.metaKey || k.locked) return;
       if (e.key === "Enter") {

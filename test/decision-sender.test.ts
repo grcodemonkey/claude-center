@@ -250,3 +250,32 @@ it("sendForSession: a Session with no Inbox socket gets the record and unreachab
   const r = JSON.parse(await readFile((res as { recordPath: string }).recordPath, "utf8"));
   expect(r).toMatchObject({ decision: "ask", text: "why?", sessionId: v.sessionId });
 });
+
+it("sendForSession: a second send for the same Session while the first runs is refused (in-flight)", async () => {
+  const dir = await tmp();
+  const v = await view();
+  const results = await Promise.all([sendForSession(req(v), [v], dir), sendForSession(req(v), [v], dir)]);
+  expect(results.map((r) => r.status).sort()).toEqual(["in-flight", "unreachable"]);
+  expect(await readdir(dir)).toHaveLength(1);
+  // The guard is released after the send ends.
+  expect((await sendForSession(req(v), [v], dir)).status).toBe("unreachable");
+});
+
+it("sendForSession: refuses a go with text or with an unanswered no-recommendation question, and writes no file", async () => {
+  const dir = await tmp();
+  const base = await view();
+  const v = { ...base, plan: { ...base.plan!, openQuestions: [{ question: "Which terms?", recommended: null }] } };
+  await expect(sendForSession(req(v), [v], dir)).rejects.toThrow();
+  await expect(sendForSession(req(v, { overrides: [{ question: "Which terms?", answer: " " }] }), [v], dir)).rejects.toThrow();
+  const answered = [{ question: "Which terms?", answer: "Terms v2" }];
+  await expect(sendForSession(req(v, { overrides: answered, text: "x" }), [v], dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual([]);
+  expect((await sendForSession(req(v, { overrides: answered }), [v], dir)).status).toBe("unreachable");
+});
+
+it("sendForSession: keeps the 64 KB text cap", async () => {
+  const dir = await tmp();
+  const v = await view();
+  await expect(sendForSession(req(v, { decision: "ask", text: "a".repeat(65537) }), [v], dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual([]);
+});

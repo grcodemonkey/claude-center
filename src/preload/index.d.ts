@@ -12,7 +12,7 @@ export interface DecisionRequest {
 
 export type SendResult =
   | { status: "sent" | "unreachable"; recordPath: string }
-  | { status: "not-waiting" | "plan-changed" };
+  | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
 export interface Api {
   send(request: DecisionRequest): Promise<SendResult>;

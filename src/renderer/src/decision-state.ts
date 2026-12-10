@@ -36,6 +36,12 @@ export function reducer(state: CardState, a: CardAction): CardState {
   }
 }
 
+/** A "Sent" snapshot stays while its Session is idle and has not stopped at a new plan (a new Gate stop after Modify). */
+type HasSha = { plan: Pick<Plan, "sha256"> | null };
+export function snapshotStays(snapshot: HasSha, live: (HasSha & Pick<SessionView, "status">) | undefined): boolean {
+  return live?.status === "idle" && (!live.plan || live.plan.sha256 === snapshot.plan?.sha256);
+}
+
 export const isOverridden = (state: CardState, index: number): boolean => !!state.overrides[index]?.trim();
 
 export function overrideCount(state: CardState): number {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goBlocked, goLabel, initialState, isOverridden, overrideCount, reducer, toRequest, type CardAction } from "../src/renderer/src/decision-state";
+import { goBlocked, goLabel, initialState, isOverridden, overrideCount, reducer, snapshotStays, toRequest, type CardAction } from "../src/renderer/src/decision-state";
 
 const plan = {
   sha256: "a".repeat(64),
@@ -61,4 +61,13 @@ it("builds the request: blank Overrides dropped, text null for go", () => {
   });
   expect(toRequest(session, s, "ask")).toMatchObject({ decision: "ask", text: "why?" });
   expect(toRequest(session, s, "modify")).toMatchObject({ decision: "modify", text: "why?", overrides: [{ answer: "30 minutes" }] });
+});
+
+it("keeps a Sent snapshot only while its Session is idle at the same plan", () => {
+  const snap = { plan: { sha256: "a" } };
+  expect(snapshotStays(snap, { status: "idle", plan: null })).toBe(true); // go cleared the Gate stop
+  expect(snapshotStays(snap, { status: "idle", plan: { sha256: "a" } })).toBe(true); // ask to an unreachable Session
+  expect(snapshotStays(snap, { status: "idle", plan: { sha256: "b" } })).toBe(false); // new Gate stop after Modify
+  expect(snapshotStays(snap, { status: "busy", plan: null })).toBe(false);
+  expect(snapshotStays(snap, undefined)).toBe(false); // exited
 });

@@ -241,11 +241,14 @@ try {
       shell.openPath = async (p) => (globalThis.openedPaths.push(p), "");
       return saved;
     });
-    await page.getByRole("button", { name: "Copy go and open Warp" }).click();
-    await page.waitForTimeout(300);
-    assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "go");
-    assert.deepEqual(await app.evaluate(() => globalThis.openedPaths), ["/Applications/Warp.app"]);
-    await app.evaluate(({ clipboard }, saved) => clipboard.writeText(saved), clip);
+    try {
+      await page.getByRole("button", { name: "Copy go and open Warp" }).click();
+      await page.waitForTimeout(300);
+      assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "go");
+      assert.deepEqual(await app.evaluate(() => globalThis.openedPaths), ["/Applications/Warp.app"]);
+    } finally {
+      await app.evaluate(({ clipboard }, saved) => clipboard.writeText(saved), clip);
+    }
     await page.locator("main").screenshot({ path: shot("8-unreachable-after") });
 
     // go-blocked-no-answer: Gamma's question has no recommended answer.
@@ -260,7 +263,8 @@ try {
     assert.ok(await go.isDisabled(), "Esc drops the Override");
 
     // plan-changed-refused: a stale hash is refused and writes nothing; a rewrite shows the line.
-    const gammaReq = { sessionId: gamma.sessionId, decision: "go", overrides: [], text: null };
+    // Main refuses a go that leaves Gamma's no-recommendation question unanswered, so the request answers it.
+    const gammaReq = { sessionId: gamma.sessionId, decision: "go", overrides: [{ question: "Which terms text do we use?", answer: "Terms v2" }], text: null };
     const stale = await page.evaluate((r) => window.api.send({ ...r, planSha256: "0".repeat(64) }), gammaReq);
     assert.deepEqual(stale, { status: "plan-changed" });
     assert.equal(records(gamma).length, 0, "a refusal writes no file");

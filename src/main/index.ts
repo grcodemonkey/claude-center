@@ -29,7 +29,10 @@ function createWindow(): void {
 
 let stopWatching: (() => void) | undefined;
 
+app.setName("Claude Center"); // dev runs the stock Electron binary, which is named "Electron"
+
 app.whenReady().then(() => {
+  if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), "build", "icon.png")); // packaged: electron-builder sets the icon
   void pruneAttachments(); // deletes Attachments older than 7 days; never throws
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));

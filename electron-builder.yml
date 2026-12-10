@@ -6,4 +6,5 @@ files:
   - out/**
 mac:
   target: dir
+  icon: build/icon.png
   identity: null # no signing, no keychain lookup

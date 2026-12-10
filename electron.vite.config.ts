@@ -14,8 +14,11 @@ export default defineConfig({
       {
         name: "dev-inline-styles",
         apply: "serve",
-        // The search string must match the CSP in src/renderer/index.html, or this silently does nothing.
-        transformIndexHtml: (html) => html.replace("default-src 'self'\"", "default-src 'self'; style-src 'self' 'unsafe-inline'\""),
+        transformIndexHtml: (html) => {
+          const csp = "default-src 'self'";
+          if (!html.includes(csp)) throw new Error(`dev-inline-styles: "${csp}" not found in the CSP of index.html`);
+          return html.replace(csp, `${csp}; style-src 'self' 'unsafe-inline'`);
+        },
       },
     ],
   },

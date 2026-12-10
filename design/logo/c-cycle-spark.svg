@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs>
+  <path id="ray-long" d="M-6 0 L-3 -44 A3 3 0 0 1 3 -44 L6 0 Z"/>
+  <path id="ray-short" d="M-5 0 L-2.5 -30 A2.5 2.5 0 0 1 2.5 -30 L5 0 Z"/>
+  <g id="spark">
+    <use href="#ray-long"/><use href="#ray-long" transform="rotate(90)"/><use href="#ray-long" transform="rotate(180)"/><use href="#ray-long" transform="rotate(270)"/>
+    <use href="#ray-short" transform="rotate(45)"/><use href="#ray-short" transform="rotate(135)"/><use href="#ray-short" transform="rotate(225)"/><use href="#ray-short" transform="rotate(315)"/>
+    <circle r="9"/>
+  </g>
+  <marker id="head" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="2.2" markerHeight="2.2" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#D97757"/></marker>
+</defs>
+<!-- 270° arc: lower-right, clockwise through bottom and left, ends upper-right -->
+<path d="M74 74 A34 34 0 1 1 74 26" fill="none" stroke="#D97757" stroke-width="12" stroke-linecap="round" marker-end="url(#head)"/>
+<use href="#spark" fill="#D97757" transform="translate(48 50) scale(.36)"/>
+</svg>

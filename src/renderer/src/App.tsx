@@ -31,7 +31,7 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  // A sent card stays (a snapshot of its view) until its Session leaves idle or exits: a go record clears the
+  // A sent card stays (a snapshot of its view) until its Session's status time changes or it exits: a go record clears the
   // Gate stop at once, and an unreachable Session never moves.
   const [sent, setSent] = useState<Record<string, { view: SessionView; status: "sent" | "unreachable" }>>({});
   // Replies and the first plan hash shown, per card (sessionId + ":" + sha256).

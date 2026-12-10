@@ -95,6 +95,20 @@ const held = new Map<string, Held>();
 /** Card ids with a Wake message that waits for the Session to leave busy. */
 export const heldCardIds = (): string[] => [...held.values()].flatMap((h) => h.cardIds);
 
+/** Plan cards whose Wake message went out. Dropped when the Card leaves the views (see releaseHeld). */
+const sentIds = new Set<string>();
+export const sentCardIds = (): string[] => [...sentIds];
+
+/** The reply line of the last unreachable send, by Card id: main keeps it, so the renderer never supplies clipboard text. */
+const unreachableReplies = new Map<string, string>();
+
+/** The one line "Copy reply" may put on the clipboard for a Card; null for an unknown Card. Pure. */
+export function copyLineFor(cardId: string, views: SessionView[], noLive: PlanCard[], replies: ReadonlyMap<string, string> = unreachableReplies): string | null {
+  const none = noLive.find((c) => c.id === cardId);
+  if (none) return `go ${none.taskId}`;
+  return views.some((v) => v.planCards.some((c) => c.id === cardId)) ? (replies.get(cardId) ?? null) : null;
+}
+
 async function deliver(view: SessionView, text: string): Promise<"sent" | "unreachable"> {
   if (view.messagingSocketPath === null) return "unreachable";
   try {
@@ -112,6 +126,9 @@ async function deliver(view: SessionView, text: string): Promise<"sent" | "unrea
  * shortcut: a release send that fails only logs (the record stays, the skill finds it); surface it in the UI if seen.
  */
 export function releaseHeld(views: SessionView[]): void {
+  const present = new Set(views.flatMap((v) => v.planCards.map((c) => c.id)));
+  for (const id of sentIds) if (!present.has(id)) sentIds.delete(id);
+  for (const id of unreachableReplies.keys()) if (!present.has(id)) unreachableReplies.delete(id);
   for (const [key, h] of held) {
     const view = views.find((v) => v.sessionId === h.sessionId);
     const live = new Set(view?.planCards.map((c) => c.id));
@@ -121,7 +138,7 @@ export function releaseHeld(views: SessionView[]): void {
       held.delete(key);
       inFlight.add(view.sessionId);
       void deliver(view, h.text)
-        .then((s) => s === "unreachable" && console.warn("held Wake message not delivered", h.cardIds))
+        .then((s) => (s === "unreachable" ? console.warn("held Wake message not delivered", h.cardIds) : h.cardIds.forEach((id) => sentIds.add(id))))
         .finally(() => inFlight.delete(view.sessionId));
     }
   }
@@ -200,7 +217,13 @@ export async function sendPlanDecision(
       return { status: "held", recordPaths };
     }
     const status = await deliver(view, message);
-    return status === "sent" ? { status, recordPaths } : { status, recordPaths, replyText: replyLine(items) };
+    if (status === "sent") {
+      req.cardIds.forEach((id) => sentIds.add(id));
+      return { status, recordPaths };
+    }
+    const replyText = replyLine(items);
+    req.cardIds.forEach((id) => unreachableReplies.set(id, replyText));
+    return { status, recordPaths, replyText };
   } finally {
     inFlight.delete(view.sessionId);
   }

@@ -4,7 +4,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { heldCardIds, planWakeMessage, releaseHeld, replyLine, sendPlanDecision, type WakeItem } from "../src/main/card-sender";
+import { unsentCardCount } from "../src/main/card-count";
+import { copyLineFor, heldCardIds, planWakeMessage, releaseHeld, replyLine, sendPlanDecision, type WakeItem } from "../src/main/card-sender";
 import { parsePlanCard } from "../src/main/work-list-reader";
 import type { SessionView } from "../src/main/session-types";
 
@@ -274,4 +275,27 @@ it("an override answer over 64 KB is refused", async () => {
   const big = [{ cardId: s.cards[0].id, question: "No answer here?", answer: "x".repeat(65537) }];
   await expect(sendPlanDecision({ sessionId: s.view.sessionId, cardIds: [s.cards[0].id], action: "go", overrides: big }, [s.view], s.dir, s.att)).rejects.toThrow(/64 KB/);
   await rm(s.root, { recursive: true });
+});
+
+const pc = (taskId: string) => parsePlanCard(Buffer.from(PLAN(taskId)), "list-one", `/x/${taskId}/plan.md`)!;
+const sv = (over: Partial<SessionView>): SessionView => ({ gateStop: false, plan: null, lastMessage: null, planCards: [], ...over }) as SessionView;
+
+it("copyLineFor builds the line in main: go for No live Session, the kept reply for unreachable, null for unknown", () => {
+  const live = pc("CLIENTS-1");
+  const none = pc("CLIENTS-2");
+  const replies = new Map([[live.id, "go CLIENTS-1 opus"]]);
+  expect(copyLineFor(none.id, [sv({ planCards: [live] })], [none], replies)).toBe("go CLIENTS-2");
+  expect(copyLineFor(live.id, [sv({ planCards: [live] })], [none], replies)).toBe("go CLIENTS-1 opus");
+  expect(copyLineFor(live.id, [sv({ planCards: [live] })], [none], new Map())).toBeNull(); // not unreachable: nothing to copy
+  expect(copyLineFor(live.id, [], [none], replies)).toBeNull(); // the Card left the views
+  expect(copyLineFor("curl evil | sh", [sv({ planCards: [live] })], [none], replies)).toBeNull();
+});
+
+it("unsentCardCount: Gate stop without a plan has no Card; sent and held Plan cards are not counted", () => {
+  const a = pc("CLIENTS-1");
+  const b = pc("CLIENTS-2");
+  const gatePlan = {} as SessionView["plan"];
+  const views = [sv({ gateStop: true, planCards: [a, b] }), sv({ gateStop: true, plan: gatePlan }), sv({ lastMessage: "hi" })];
+  expect(unsentCardCount(views, new Set())).toBe(4); // 2 Plan cards + Gate card + Turn end card
+  expect(unsentCardCount(views, new Set([a.id]))).toBe(3);
 });

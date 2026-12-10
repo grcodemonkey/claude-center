@@ -84,3 +84,16 @@ describe("listSessions", () => {
     expect(listNoLiveSessionCards(views, home).map((c) => c.taskId)).toEqual(["CLIENTS-201"]);
   });
 });
+
+describe("planMarkdownFor", () => {
+  it("returns the file text for a known Card id, null for an unknown id or a changed file", async () => {
+    const { planMarkdownFor, readWorkList } = await import("../src/main/work-list-reader");
+    const tmp = mkdtempSync(join(tmpdir(), "wl-md-"));
+    cpSync(join(dir, "list-alpha"), tmp, { recursive: true });
+    const c = readWorkList(tmp, "copy")!.planCards[0];
+    expect(planMarkdownFor([c], c.id)).toContain("# CLIENTS-101 — Cart totals");
+    expect(planMarkdownFor([c], "plan:nope")).toBeNull();
+    writeFileSync(c.planPath, "changed");
+    expect(planMarkdownFor([c], c.id)).toBeNull();
+  });
+});

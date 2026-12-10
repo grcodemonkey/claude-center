@@ -89,3 +89,11 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
 .markdown code { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 .markdown pre { padding: 10px; overflow: auto; background: color-mix(in srgb, CanvasText 6%, transparent); border-radius: 6px; }
 .markdown a { color: LinkText; }
+
+/* Card Deck */
+.sidebar section { margin-top: 12px; }
+.group-head { font-size: 12px; font-weight: 600; margin: 0 8px 4px; }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0 0; }
+.facts dt { font-size: 11px; letter-spacing: .06em; font-weight: 600; opacity: .6; }
+.facts dd { margin: 2px 0 0; }
+.card .markdown p, .card .markdown ul { margin: 4px 0; }

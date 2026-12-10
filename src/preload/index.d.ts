@@ -14,8 +14,16 @@ export type SendResult =
   | { status: "sent" | "unreachable"; recordPath: string }
   | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
+export interface TurnAsk {
+  sessionId: string;
+  text: string;
+}
+
+export type AskResult = { status: "sent" | "unreachable" } | { status: "not-waiting" | "in-flight" };
+
 export interface Api {
   send(request: DecisionRequest): Promise<SendResult>;
+  ask(request: TurnAsk): Promise<AskResult>;
   copyGoAndOpenWarp(): Promise<void>;
   listSessions(): Promise<SessionView[]>;
   onSessionsChanged(cb: (list: SessionView[]) => void): () => void;

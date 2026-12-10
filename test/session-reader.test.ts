@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gatePlanPath, listSessions, transcriptPath } from "../src/main/session-reader";
+import { gatePlanPath, listSessions, readLastAssistantText, transcriptPath } from "../src/main/session-reader";
 
 const CWD = "/work/proj";
 const SID = "sess-1";
@@ -20,6 +20,8 @@ type Opts = {
   turns?: { text: string; at?: string; origin?: string; sidechain?: boolean }[] | null;
   records?: object[];
   statusUpdatedAt?: unknown;
+  /** Raw records appended to the transcript after the human turns. */
+  after?: object[];
 };
 
 // Builds a temp HOME with one registry entry, an optional plan, transcript, and records; returns the Gate stop flag.
@@ -51,7 +53,7 @@ function view(o: Opts = {}) {
         message: { content: t.text },
       }),
     );
-    put(transcriptPath(cwd, SID, home), ["{partial", ...lines].join("\n"));
+    put(transcriptPath(cwd, SID, home), ["{partial", ...lines, ...(o.after ?? []).map((r) => JSON.stringify(r))].join("\n"));
   }
   (o.records ?? []).forEach((r, i) =>
     put(join(home, ".claude-center", "decisions", `${SID}-r${i}.json`), JSON.stringify({ decision: "go", sessionId: SID, planPath, planSha256: hash, ...r })),
@@ -97,4 +99,54 @@ describe("listSessions", () => {
   it.each([undefined, "1234", NaN, null])("a missing or bad statusUpdatedAt (%s) gives null", (v) =>
     expect(view({ statusUpdatedAt: v })[0].statusSince).toBeNull());
   it("returns only the one valid session (key and bad files ignored)", () => expect(view()).toHaveLength(1));
+});
+
+const said = (text: string, over: object = {}) => ({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] }, ...over });
+const toolOnly = { type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t", name: "Bash", input: {} }] } };
+
+describe("lastMessage", () => {
+  const turnEnd = (after: object[], o: Opts = {}) => view({ plan: false, after, ...o })[0];
+  it("the last text record wins", () => expect(turnEnd([said("first"), said("second")]).lastMessage).toBe("second"));
+  it("sidechain and tool_use-only records are skipped", () =>
+    expect(turnEnd([said("main"), said("side", { isSidechain: true }), toolOnly]).lastMessage).toBe("main"));
+  it("a new Session (no assistant record) gives null, so it is not waiting", () => expect(turnEnd([]).lastMessage).toBeNull());
+  it("a busy Session gives null", () => expect(turnEnd([said("x")], { status: "busy" }).lastMessage).toBeNull());
+  it("a Gate stop gives null", () => {
+    const v = view({ after: [said("x")] })[0];
+    expect(v.gateStop).toBe(true);
+    expect(v.lastMessage).toBeNull();
+  });
+  it("a missing file gives null", () => expect(readLastAssistantText("/nonexistent/t.jsonl")).toBeNull());
+  it("a tail that starts mid-line is safe, and the text is capped at 16 KB", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    const big = said("x".repeat(300 * 1024)); // longer than the tail: its cut line is dropped
+    writeFileSync(p, [JSON.stringify(big), JSON.stringify(said("é".repeat(20000)))].join("\n"));
+    const t = readLastAssistantText(p)!;
+    expect(t.startsWith("…é")).toBe(true); // the end is kept, cut on a character boundary
+    expect(t).not.toContain("\uFFFD");
+    expect(Buffer.byteLength(t)).toBeLessThanOrEqual(16 * 1024 + 3);
+    writeFileSync(p, JSON.stringify(big) + "\n" + JSON.stringify(toolOnly));
+    expect(readLastAssistantText(p)).toBeNull(); // shortcut: a final message over 256 KB reads as null
+  });
+  it("a long message keeps its last line", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    writeFileSync(p, JSON.stringify(said("intro\n".repeat(5000) + "Should I remove the file store now?")));
+    const t = readLastAssistantText(p)!;
+    expect(t.startsWith("…")).toBe(true);
+    expect(t.endsWith("Should I remove the file store now?")).toBe(true);
+  });
+  it("stops at the last typed human turn, so an interrupted turn shows no older reply", () => {
+    const human = { type: "user", origin: { kind: "human" }, message: { content: "next task" } };
+    expect(turnEnd([said("old reply"), human, toolOnly]).lastMessage).toBeNull();
+    expect(turnEnd([said("old reply"), human, said("new reply")]).lastMessage).toBe("new reply");
+  });
+  it("skips an API error record", () =>
+    expect(turnEnd([said("real reply"), said("API Error: overloaded", { isApiErrorMessage: true })]).lastMessage).toBe("real reply"));
+  it("a file that shrinks is read again, not served from the cache", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    writeFileSync(p, JSON.stringify(said("a long first reply")));
+    expect(readLastAssistantText(p)).toBe("a long first reply");
+    writeFileSync(p, JSON.stringify(said("short")));
+    expect(readLastAssistantText(p)).toBe("short");
+  });
 });

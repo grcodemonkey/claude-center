@@ -9,6 +9,7 @@ const card = (openQuestions: Q[], status: CardStatus | null = null) => {
     pid: 1, sessionId: "00000000-0000-4000-8000-000000000001", cwd: "/work/alpha", kind: "interactive", status: "idle",
     statusSince: null, messagingSocketPath: null, label: "Project Alpha", planPath: "/p.md", gateStop: true,
     plan: { title: "Plan", summary: null, risks: [], openQuestions, recommendations: [], hasFixedSections: true, sha256: "a".repeat(64), markdown: "", mtimeMs: 0 },
+    lastMessage: null,
   } satisfies SessionView;
   return renderToStaticMarkup(<DecisionCard session={session} now={0} onOpenPlan={() => {}} onSend={() => {}} status={status} />);
 };

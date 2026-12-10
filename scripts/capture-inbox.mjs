@@ -22,7 +22,7 @@ const { values: opt } = parseArgs({
 mkdirSync(opt.out, { recursive: true });
 const shot = (name) => join(opt.out, `${name}.png`);
 
-// --- Fixture HOME: 3 Gate stops + 2 working Sessions (same rules as src/main/session-reader.ts) ---
+// --- Fixture HOME: 3 Gate stops + 1 Turn end + 2 working Sessions (same rules as src/main/session-reader.ts) ---
 const home = mkdtempSync(join(tmpdir(), "cc-inbox-"));
 const now = Date.now();
 const min = (m) => now - m * 60_000;
@@ -40,12 +40,23 @@ const sockServer = createServer((c) => {
   c.on("end", () => wakeLines.push(...data.split("\n").filter(Boolean)));
 });
 await new Promise((r) => sockServer.listen(alphaSock, r));
+// Zeta (the Turn end) has its own socket, so its Ask line is told apart from Alpha's go.
+const zetaSock = join(home, "z.sock");
+const zetaLines = [];
+const zetaServer = createServer((c) => {
+  let data = "";
+  c.on("data", (d) => (data += d));
+  c.on("end", () => zetaLines.push(...data.split("\n").filter(Boolean)));
+});
+await new Promise((r) => zetaServer.listen(zetaSock, r));
+const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\nShould I remove the file store now?";
 const sessions = [
   { name: "Project Alpha", status: "idle", since: min(12), plan: "alpha.md", sock: alphaSock },
   { name: "Project Beta", status: "idle", since: min(5), plan: "beta.md" },
   { name: "Project Gamma", status: "idle", since: min(3), plan: "gamma.md" },
   { name: "Project Delta", status: "busy", since: min(20) },
-  { name: "Project Epsilon", status: "idle", since: min(40) },
+  { name: "Project Epsilon", status: "idle", since: min(40) }, // a new Session: no assistant message, stays under Working
+  { name: "Project Zeta", status: "idle", since: min(8), sock: zetaSock, last: ZETA_MESSAGE },
 ];
 const registry = (s) => ({
   pid: process.pid, // this script, so the reader's liveness check passes
@@ -66,7 +77,13 @@ sessions.forEach((s, i) => {
   if (s.plan) put(s.planPath, fixture(s.plan));
   // One typed human turn that is not an approval, older than the plan file.
   const turn = { type: "user", origin: { kind: "human" }, timestamp: new Date(min(60)).toISOString(), message: { content: "plan this please" } };
-  put(join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`), JSON.stringify(turn) + "\n");
+  // A Turn end also has a last assistant message (a tool_use-only record after it is skipped).
+  const reply = s.last && [
+    { type: "assistant", isSidechain: false, message: { role: "assistant", content: [{ type: "text", text: s.last }] } },
+    { type: "assistant", isSidechain: true, message: { role: "assistant", content: [{ type: "text", text: "sidechain text" }] } },
+  ];
+  const lines = [turn, ...(reply || [])].map((r) => JSON.stringify(r) + "\n").join("");
+  put(join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`), lines);
 });
 console.log(`fixture HOME: ${home}`);
 
@@ -88,10 +105,12 @@ try {
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 3", "WORKING · 2", "Plan gate · 12 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 4", "WORKING · 2", "Plan gate · 12 min", "Your turn · 8 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `sidebar shows "${t}"`);
-    assert.ok(side.indexOf("Project Alpha") < side.indexOf("Project Beta") && side.indexOf("Project Beta") < side.indexOf("Project Gamma"), "oldest stop first");
-    assert.equal(await page.locator("nav li button").count(), 3, "only waiting rows are buttons");
+    const at = (n) => side.indexOf(`Project ${n}`);
+    assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma"), "oldest first, Gate stops and Turn ends together");
+    assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
+    assert.equal(await page.locator("nav li button").count(), 4, "only waiting rows are buttons");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
       assert.ok(card.includes(t), `card shows "${t}"`);
@@ -144,7 +163,7 @@ try {
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());
     writeFileSync(join(opt.out, "badge-count.txt"), `app.getBadgeCount() = ${badge}\n`);
-    assert.equal(badge, 3, "Dock badge = number of Gate stops");
+    assert.equal(badge, 4, "Dock badge = the Waiting for you count");
 
     // ===== #8: Go, Overrides, Ask, and Modify =====
     const [alpha, beta, gamma, delta] = sessions;
@@ -214,10 +233,10 @@ try {
 
     // sent-then-leaves: the "Sent" card stays while Alpha is idle, then leaves when Alpha goes busy.
     await page.waitForTimeout(800); // let the watcher see the record
-    assert.ok((await text("nav")).includes("WAITING FOR YOU · 3"), "the sent card stays while the Session is idle");
+    assert.ok((await text("nav")).includes("WAITING FOR YOU · 4"), "the sent card stays while the Session is idle");
     await page.locator("main").screenshot({ path: shot("6-sent-after") });
     writeFileSync(alpha.file, JSON.stringify(registry({ ...alpha, status: "busy", since: Date.now() })));
-    await page.getByText("WAITING FOR YOU · 2").waitFor();
+    await page.getByText("WAITING FOR YOU · 3").waitFor();
     const nav = await text("nav");
     assert.ok(nav.indexOf("Project Alpha") > nav.indexOf("WORKING"), "Alpha shows under Working");
 
@@ -281,11 +300,48 @@ try {
     assert.equal(readRecord(gamma).record.planPath, gamma.planPath, "the record has the Session's own planPath");
     const notWaiting = await page.evaluate((r) => window.api.send(r), { ...gammaReq, sessionId: delta.sessionId, planSha256: "0".repeat(64) });
     assert.deepEqual(notWaiting, { status: "not-waiting" });
+
+    // ===== #18: a Turn end shows under Waiting for you with its last message and an Ask box =====
+    const zeta = sessions[5];
+    await page.getByRole("button", { name: /Project Zeta/ }).click();
+    await page.getByText("Project Zeta · Your turn").waitFor();
+    const zetaNav = await text("nav");
+    const working = zetaNav.slice(zetaNav.indexOf("WORKING"));
+    assert.ok(working.includes("Project Delta") && working.includes("Project Epsilon") && !working.includes("Project Zeta"), "Working has no Turn end");
+    const turnCard = await text("main");
+    for (const t of ["waiting 8 min", "Done. I moved the session store to Redis.", "Should I remove the file store now?"])
+      assert.ok(turnCard.includes(t), `turn card shows "${t}"`);
+    assert.ok(!turnCard.includes("sidechain text"), "a sidechain message is not shown");
+    assert.equal(await page.locator("main strong", { hasText: "session store" }).count(), 1, "the message renders as markdown");
+    await page.locator(".app").screenshot({ path: shot("11-your-turn-selected-after") });
+
+    // A Gate stop must use a Decision, never an Ask.
+    assert.deepEqual(await page.evaluate((id) => window.api.ask({ sessionId: id, text: "hi" }), beta.sessionId), { status: "not-waiting" });
+
+    // Cmd+Shift+A opens the box, Cmd+Enter sends one line with the text inline, and no record is written.
+    await page.keyboard.press("Meta+Shift+A");
+    await page.getByLabel("Your message for the Session").waitFor();
+    assert.equal((await focused()).id, "ask-text", "the Ask box has focus");
+    await page.keyboard.type("Yes, remove it in the same release.");
+    await page.keyboard.press("Meta+Enter");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    for (let i = 0; i < 20 && zetaLines.length === 0; i++) await page.waitForTimeout(100);
+    assert.equal(zetaLines.length, 1, "one Wake line for the Ask");
+    // copy of turnWakeMessage(...) in src/main/decision-sender.ts
+    assert.deepEqual(JSON.parse(zetaLines[0]), {
+      type: "user",
+      message: { role: "user", content: "Claude Center: a message from Jeremy: Yes, remove it in the same release." },
+    });
+    assert.equal(records(zeta).length, 0, "an Ask writes no Decision record");
+    assert.ok(await page.locator("#ask").isDisabled(), "the card locks after Sent");
+    writeFileSync(join(opt.out, "ask-wake-line.txt"), zetaLines[0] + "\n");
+    await page.locator(".card").screenshot({ path: shot("12-your-turn-sent-after") });
     console.log("all inbox checks passed");
   }
   console.log(`screenshots in ${opt.out}`);
 } finally {
   await app.close();
   sockServer.close();
+  zetaServer.close();
   if (!opt.keep) rmSync(home, { recursive: true, force: true });
 }

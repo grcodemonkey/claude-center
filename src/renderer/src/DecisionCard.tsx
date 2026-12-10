@@ -20,7 +20,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
 /** "pending" = a send is in flight; "error" = main threw (bad input). */
 export type CardStatus = SendResult["status"] | "pending" | "error";
 
-const STATUS_LINE: Record<CardStatus, string> = {
+export const STATUS_LINE: Record<CardStatus, string> = {
   pending: "Sending…",
   sent: "Sent",
   unreachable: "Session not reachable",

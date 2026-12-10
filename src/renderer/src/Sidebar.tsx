@@ -29,7 +29,7 @@ export function Sidebar({ waiting, working, selectedId, now, onSelect }: Props) 
             >
               <span className="dot waiting" aria-hidden="true" />
               <span className="row-label">{s.label}</span>
-              <span className="row-status">{withMin("Plan gate", s.statusSince, now)}</span>
+              <span className="row-status">{withMin(s.gateStop ? "Plan gate" : "Your turn", s.statusSince, now)}</span>
             </button>
           </li>
         ))}

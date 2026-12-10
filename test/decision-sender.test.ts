@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
-import { sendDecision, sendForSession, wakeMessage, type DecisionInput, type DecisionRequest } from "../src/main/decision-sender";
+import { askSession, sendDecision, sendForSession, turnWakeMessage, wakeMessage, type DecisionInput, type DecisionRequest } from "../src/main/decision-sender";
 import type { SessionView } from "../src/main/session-types";
 
 let home = "";
@@ -198,6 +198,7 @@ async function view(over: Partial<SessionView> = {}): Promise<SessionView> {
       title: null, summary: null, risks: [], openQuestions: [], recommendations: [], hasFixedSections: true,
       sha256: i.planSha256, markdown: "plan v1", mtimeMs: 0,
     },
+    lastMessage: null,
     ...over,
   };
 }
@@ -278,4 +279,56 @@ it("sendForSession: keeps the 64 KB text cap", async () => {
   const v = await view();
   await expect(sendForSession(req(v, { decision: "ask", text: "a".repeat(65537) }), [v], dir)).rejects.toThrow();
   expect(await readdir(dir)).toEqual([]);
+});
+
+// --- askSession: an Ask to a Turn end writes no record; the text goes inline in the Wake message ---
+
+const turnView = async (over: Partial<SessionView> = {}): Promise<SessionView> =>
+  view({ gateStop: false, plan: null, lastMessage: "Done. Next?", ...over });
+
+it("askSession: sends one line with the text inline, and writes no file in the decisions dir", async () => {
+  const dir = await tmp();
+  const socketPath = join(dir, "t.sock");
+  const { lines } = await listening(socketPath);
+  const v = await turnView({ messagingSocketPath: socketPath });
+  const decisions = join(home, ".claude-center", "decisions");
+  const files = () => readdir(decisions).catch(() => []);
+  const before = await files();
+  expect(await askSession({ sessionId: v.sessionId, text: "Remove the file store too." }, [v])).toEqual({ status: "sent" });
+  const data = await lines;
+  expect(data.trim().split("\n")).toHaveLength(1);
+  expect(JSON.parse(data)).toEqual({
+    type: "user",
+    message: { role: "user", content: "Claude Center: a message from Jeremy: Remove the file store too." },
+  });
+  expect(turnWakeMessage("a\nb")).toBe("Claude Center: a message from Jeremy: a\nb"); // JSON.stringify keeps it one line
+  expect(await files()).toEqual(before);
+});
+
+it("askSession: refuses a Gate stop, a busy Session, a new Session, and an unknown id as not-waiting", async () => {
+  const fresh = await turnView({ lastMessage: null });
+  expect(await askSession({ sessionId: fresh.sessionId, text: "hi" }, [fresh])).toEqual({ status: "not-waiting" });
+  const stop = await view();
+  const busy = await turnView({ status: "busy", lastMessage: null });
+  const t = await turnView();
+  expect(await askSession({ sessionId: stop.sessionId, text: "hi" }, [stop])).toEqual({ status: "not-waiting" });
+  expect(await askSession({ sessionId: busy.sessionId, text: "hi" }, [busy])).toEqual({ status: "not-waiting" });
+  expect(await askSession({ sessionId: randomUUID(), text: "hi" }, [t])).toEqual({ status: "not-waiting" });
+});
+
+it("askSession: refuses a bad id, blank text, and text over 64 KB", async () => {
+  const t = await turnView();
+  await expect(askSession({ sessionId: "../evil", text: "hi" }, [t])).rejects.toThrow();
+  await expect(askSession({ sessionId: t.sessionId, text: "  " }, [t])).rejects.toThrow();
+  await expect(askSession({ sessionId: t.sessionId, text: "a".repeat(65537) }, [t])).rejects.toThrow();
+  await expect(askSession({ sessionId: t.sessionId, text: 5 as never }, [t])).rejects.toThrow();
+});
+
+it("askSession: a second Ask while the first runs is in-flight; a Session with no socket is unreachable", async () => {
+  const dir = await tmp();
+  const v = await turnView({ messagingSocketPath: await staleSocket(dir) });
+  const results = await Promise.all([askSession({ sessionId: v.sessionId, text: "a" }, [v]), askSession({ sessionId: v.sessionId, text: "b" }, [v])]);
+  expect(results.map((r) => r.status).sort()).toEqual(["in-flight", "unreachable"]);
+  const noSocket = await turnView();
+  expect(await askSession({ sessionId: noSocket.sessionId, text: "a" }, [noSocket])).toEqual({ status: "unreachable" });
 });

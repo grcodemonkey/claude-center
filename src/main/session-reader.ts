@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync, watch } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
@@ -95,6 +95,62 @@ export function readTranscriptApproval(path: string): Approval | null {
   return result;
 }
 
+const TAIL_BYTES = 256 * 1024;
+const MESSAGE_CAP = 16 * 1024;
+const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: string | null }>();
+
+/**
+ * Text of the last non-sidechain assistant record with text blocks after the last typed human turn; null if none or
+ * unreadable. Over 16 KB, the end is kept (a reply ends with its question).
+ * Reads only the file tail, cached by mtime + size like readTranscriptApproval.
+ * shortcut: a final message line longer than 256 KB reads as null; read a bigger tail if that shows up.
+ */
+function keepEnd(t: string): string {
+  const b = Buffer.from(t);
+  if (b.length <= MESSAGE_CAP) return t;
+  let i = b.length - MESSAGE_CAP;
+  while (i < b.length && (b[i] & 0xc0) === 0x80) i++; // skip UTF-8 continuation bytes: start on a whole character
+  return "…" + b.subarray(i).toString("utf8");
+}
+
+export function readLastAssistantText(path: string): string | null {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    const st = fstatSync(fd);
+    const hit = lastTextCache.get(path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.result;
+    const len = Math.min(st.size, TAIL_BYTES);
+    const buf = Buffer.alloc(len);
+    readSync(fd, buf, 0, len, st.size - len);
+    const lines = buf.toString("utf8").split("\n");
+    if (len < st.size) lines.shift(); // the tail starts mid-line
+    let result: string | null = null;
+    for (let i = lines.length - 1; i >= 0 && result === null; i--) {
+      let rec;
+      try {
+        rec = JSON.parse(lines[i]);
+      } catch {
+        continue;
+      }
+      if (rec?.isSidechain === true) continue;
+      if (rec?.type === "user" && rec.origin?.kind === "human") break; // an interrupted turn has no reply of its own
+      if (rec?.type !== "assistant" || rec.isApiErrorMessage === true) continue;
+      const c = rec.message?.content;
+      const texts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text) : [];
+      const t = texts.join("\n\n").trim();
+      if (t) result = keepEnd(t);
+    }
+    lastTextCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
+    return result;
+  } catch {
+    lastTextCache.delete(path);
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** A Session is a Gate stop when it is idle, has typed human turns, and its plan has no approval newer than the plan. */
 export function isGateStop(
   s: Pick<Session, "status" | "sessionId">,
@@ -164,8 +220,9 @@ export function listSessions(home = homedir()): SessionView[] {
       gateStop = isGateStop(s, plan, readTranscriptApproval(transcriptPath(s.cwd, s.sessionId, home)), records);
     }
     const { name, ...rest } = s;
+    const lastMessage = s.status === "idle" && !gateStop ? readLastAssistantText(transcriptPath(s.cwd, s.sessionId, home)) : null;
     // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
-    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null });
+    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage });
   }
   return views;
 }

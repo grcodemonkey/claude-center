@@ -7,7 +7,7 @@ export type { ParsedGatePlan, RiskLevel };
 const SEPARATOR = / — Recommended:(?: |$)/;
 
 // Lines outside code fences, so a plan that quotes the format example is not misread.
-function unfencedLines(text: string): string[] {
+export function unfencedLines(text: string): string[] {
   let inFence = false;
   return text.split(/\r?\n/).filter((line) => {
     if (/^\s*```/.test(line)) {
@@ -31,7 +31,7 @@ function section(lines: string[], name: string): string[] | null {
 }
 
 // `- ` or `* ` lines; an indented line right after one continues it.
-function bullets(lines: string[] | null): string[] {
+export function bullets(lines: string[] | null): string[] {
   const items: string[] = [];
   let open = false;
   for (const line of lines ?? []) {

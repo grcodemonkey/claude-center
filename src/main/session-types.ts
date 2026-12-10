@@ -22,12 +22,23 @@ export type Session = {
   statusSince: number | null;
   messagingSocketPath: string | null;
 };
+/** One choice that waits for Jeremy (CONTEXT.md). `options` is empty for a free-text answer. */
+export type OpenDecision = {
+  /** Stable while its source does not change: `<sessionId>:<message uuid>:<n>` for a Decisions block line. */
+  id: string;
+  question: string;
+  options: string[];
+  recommended: string | null;
+};
+
 export type SessionView = Omit<Session, "name"> & {
   label: string;
   planPath: string;
   gateStop: boolean;
   /** The parsed Gate plan and its raw text, from one read; set only for a Gate stop. */
   plan: (ParsedGatePlan & { markdown: string; mtimeMs: number }) | null;
-  /** Text of the last non-sidechain assistant message; set only for an idle Session that is not a Gate stop (a Turn end). */
+  /** Text of the last non-sidechain assistant message; set only for a Turn end (openDecisions is not empty). */
   lastMessage: string | null;
+  /** The Open decisions of a Turn end's Decisions block; [] for any other Session. */
+  openDecisions: OpenDecision[];
 };

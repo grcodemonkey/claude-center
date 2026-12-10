@@ -62,6 +62,8 @@ function view(o: Opts = {}) {
 }
 const stop = (o?: Opts) => view(o)[0].gateStop;
 const AFTER = "2026-06-01T00:00:00Z";
+/** A Decisions block: a message ending with it is a Turn end. */
+const D = "\n\n## Open decisions\n- Go on? — Recommended: yes";
 
 describe("listSessions", () => {
   it("idle with an unapproved plan is a Gate stop", () => expect(stop()).toBe(true));
@@ -72,9 +74,9 @@ describe("listSessions", () => {
   it("a peer go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, origin: "peer" }] })).toBe(true));
   it("a sidechain go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, sidechain: true }] })).toBe(true));
   it("stale plan, typed turn newer, no approval word: Turn end with the last message", () => {
-    const v = view({ turns: [{ text: "what is this?", at: AFTER }], after: [{ type: "assistant", message: { content: [{ type: "text", text: "an answer" }] } }] })[0];
+    const v = view({ turns: [{ text: "what is this?", at: AFTER }], after: [{ type: "assistant", message: { content: [{ type: "text", text: "an answer" + D }] } }] })[0];
     expect(v.gateStop).toBe(false);
-    expect(v.lastMessage).toBe("an answer");
+    expect(v.lastMessage).toBe("an answer" + D);
   });
   it("a typed turn at the plan mtime is not a stop (the gate uses >=)", () =>
     expect(stop({ turns: [{ text: "hmm", at: "2026-01-01T00:00:00Z" }] })).toBe(false));
@@ -117,9 +119,9 @@ const toolOnly = { type: "assistant", message: { role: "assistant", content: [{ 
 
 describe("lastMessage", () => {
   const turnEnd = (after: object[], o: Opts = {}) => view({ plan: false, after, ...o })[0];
-  it("the last text record wins", () => expect(turnEnd([said("first"), said("second")]).lastMessage).toBe("second"));
+  it("the last text record wins", () => expect(turnEnd([said("first" + D), said("second" + D)]).lastMessage).toBe("second" + D));
   it("sidechain and tool_use-only records are skipped", () =>
-    expect(turnEnd([said("main"), said("side", { isSidechain: true }), toolOnly]).lastMessage).toBe("main"));
+    expect(turnEnd([said("main" + D), said("side" + D, { isSidechain: true }), toolOnly]).lastMessage).toBe("main" + D));
   it("a new Session (no assistant record) gives null, so it is not waiting", () => expect(turnEnd([]).lastMessage).toBeNull());
   it("a busy Session gives null", () => expect(turnEnd([said("x")], { status: "busy" }).lastMessage).toBeNull());
   it("a Gate stop gives null", () => {
@@ -148,11 +150,28 @@ describe("lastMessage", () => {
   });
   it("stops at the last typed human turn, so an interrupted turn shows no older reply", () => {
     const human = { type: "user", origin: { kind: "human" }, message: { content: "next task" } };
-    expect(turnEnd([said("old reply"), human, toolOnly]).lastMessage).toBeNull();
-    expect(turnEnd([said("old reply"), human, said("new reply")]).lastMessage).toBe("new reply");
+    expect(turnEnd([said("old reply" + D), human, toolOnly]).lastMessage).toBeNull();
+    expect(turnEnd([said("old reply" + D), human, said("new reply" + D)]).lastMessage).toBe("new reply" + D);
   });
   it("skips an API error record", () =>
-    expect(turnEnd([said("real reply"), said("API Error: overloaded", { isApiErrorMessage: true })]).lastMessage).toBe("real reply"));
+    expect(turnEnd([said("real reply" + D), said("API Error: overloaded", { isApiErrorMessage: true })]).lastMessage).toBe("real reply" + D));
+  it("an idle Session whose message has no Decisions block is not a Turn end (it goes under Working)", () => {
+    const v = turnEnd([said("Done. Want me to push?")]);
+    expect(v.lastMessage).toBeNull();
+    expect(v.openDecisions).toEqual([]);
+  });
+  it("a Turn end carries its Open decisions, with ids from the session id and the message uuid", () => {
+    const v = turnEnd([said("Two things." + D + "\n- Push now? — Options: yes / no — Recommended: no", { uuid: "m-1" })]);
+    expect(v.openDecisions).toEqual([
+      { id: "sess-1:m-1:0", question: "Go on?", options: [], recommended: "yes" },
+      { id: "sess-1:m-1:1", question: "Push now?", options: ["yes", "no"], recommended: "no" },
+    ]);
+    expect(turnEnd([said("x" + D, { uuid: "m-2" })]).openDecisions[0].id).toBe("sess-1:m-2:0");
+  });
+  it("a Gate stop and a busy Session have no Open decisions", () => {
+    expect(view({ after: [said("x" + D)] })[0].openDecisions).toEqual([]);
+    expect(turnEnd([said("x" + D)], { status: "busy" }).openDecisions).toEqual([]);
+  });
   it("a file that shrinks is read again, not served from the cache", () => {
     const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
     writeFileSync(p, JSON.stringify(said("a long first reply")));

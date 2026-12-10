@@ -201,6 +201,7 @@ async function view(over: Partial<SessionView> = {}): Promise<SessionView> {
       sha256: i.planSha256, markdown: "plan v1", mtimeMs: 0,
     },
     lastMessage: null,
+    openDecisions: [],
     ...over,
   };
 }

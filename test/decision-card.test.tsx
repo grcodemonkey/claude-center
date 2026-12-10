@@ -12,6 +12,7 @@ const card = (openQuestions: Q[], status: CardStatus | null = null) => {
     plan: { title: "Plan", summary: null, risks: [], openQuestions, recommendations: [], hasFixedSections: true, sha256: "a".repeat(64), markdown: "", mtimeMs: 0 },
     lastMessage: null,
     openDecisions: [],
+    planCards: [],
   } satisfies SessionView;
   return renderToStaticMarkup(<DecisionCard session={session} now={0} onOpenPlan={() => {}} onSend={() => {}} status={status} />);
 };

@@ -4,6 +4,7 @@ import { basename, join } from "node:path";
 import { parseDecisionsBlock } from "./decisions-block";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
 import type { DecisionRecord } from "./decision-sender";
+import { listWorkLists, noLiveSessionCards, planCardsFor, type WorkList } from "./work-list-reader";
 import type { Session, SessionView } from "./session-types";
 
 export type { Session, SessionView };
@@ -209,8 +210,16 @@ function readPlan(path: string): GatePlanFile | null {
   }
 }
 
+const workListDir = (home: string) => join(home, ".claude", "plans", "work-list");
+
+/** Plan cards of Work lists with no `Session:` line or no live Session ("No live Session"). Not on the renderer yet (card-deck-ui). */
+export function listNoLiveSessionCards(views: SessionView[], home = homedir()) {
+  return noLiveSessionCards(listWorkLists(workListDir(home)), new Set(views.map((v) => v.sessionId)));
+}
+
 export function listSessions(home = homedir()): SessionView[] {
   const views: SessionView[] = [];
+  const workLists: WorkList[] = listWorkLists(workListDir(home));
   for (const raw of readJsonFiles(join(home, ".claude", "sessions"))) {
     const s = parseSession(raw);
     if (!s) continue; // unknown shape: hidden (readJsonFiles already warns about unparsable files)
@@ -231,7 +240,7 @@ export function listSessions(home = homedir()): SessionView[] {
     const openDecisions = last?.uuid ? parseDecisionsBlock(last.text, `${s.sessionId}:${last.uuid}`) : [];
     const lastMessage = openDecisions.length ? keepEnd(last!.text) : null;
     // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
-    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions });
+    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions, planCards: planCardsFor(workLists, s.sessionId) });
   }
   return views;
 }
@@ -254,10 +263,11 @@ export function watchSessions(onChange: (list: SessionView[]) => void, home = ho
   const watchers = [
     join(home, ".claude", "sessions"),
     join(home, ".claude", "plans"),
+    workListDir(home),
     join(home, ".claude-center", "decisions"),
   ].flatMap((dir) => {
     try {
-      const w = watch(dir, debounced);
+      const w = watch(dir, { recursive: dir === workListDir(home) }, debounced); // recursive works on macOS and Windows
       w.on("error", () => w.close()); // the poll covers a dead watcher
       return [w];
     } catch {

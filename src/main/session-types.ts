@@ -31,6 +31,27 @@ export type OpenDecision = {
   recommended: string | null;
 };
 
+/** A Plan card (CONTEXT.md): one `planned` row of a Work list, with its parsed Plan file. */
+export type PlanCard = {
+  /** `plan:<list>:<ID>:<plan sha256>`; a rewritten plan is a new Card. */
+  id: string;
+  list: string;
+  taskId: string;
+  taskName: string;
+  taskUrl: string | null;
+  planPath: string;
+  sha256: string;
+  /** Plan template sections as trimmed text, keyed by lower-case heading; absent = null. */
+  approach: string | null;
+  changes: string | null;
+  evidence: string | null;
+  route: string | null;
+  buildModel: string | null;
+  size: string | null;
+  risks: string | null;
+  openQuestions: { question: string; recommended: string | null }[];
+};
+
 export type SessionView = Omit<Session, "name"> & {
   label: string;
   planPath: string;
@@ -41,4 +62,6 @@ export type SessionView = Omit<Session, "name"> & {
   lastMessage: string | null;
   /** The Open decisions of a Turn end's Decisions block; [] for any other Session. */
   openDecisions: OpenDecision[];
+  /** Plan cards of the Work lists linked to this Session. */
+  planCards: PlanCard[];
 };

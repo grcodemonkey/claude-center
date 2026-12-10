@@ -7,7 +7,7 @@ import { TurnCard } from "../src/renderer/src/TurnCard";
 const card = (lastMessage: string, status: CardStatus | null = null) => {
   const session = {
     pid: 1, sessionId: "00000000-0000-4000-8000-000000000005", cwd: "/work/zeta", kind: "interactive", status: "idle",
-    statusSince: 0, messagingSocketPath: null, label: "Project Zeta", planPath: "/p.md", gateStop: false, plan: null, lastMessage, openDecisions: [],
+    statusSince: 0, messagingSocketPath: null, label: "Project Zeta", planPath: "/p.md", gateStop: false, plan: null, lastMessage, openDecisions: [], planCards: [],
   } satisfies SessionView;
   return renderToStaticMarkup(<TurnCard session={session} now={3 * 60000} onAsk={() => {}} status={status} />);
 };

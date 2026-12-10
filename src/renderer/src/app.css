@@ -74,6 +74,12 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
 .text-box { display: grid; gap: 6px; margin-top: 14px; }
 .text-box label { font-size: 13px; font-weight: 600; }
 .text-box textarea { width: 100%; resize: vertical; }
+.image-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.image-chip { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 3px 4px 3px 3px; border: 1px solid color-mix(in srgb, currentColor 25%, transparent); border-radius: 8px; }
+.image-chip img { width: 40px; height: 28px; object-fit: cover; border-radius: 5px; }
+.image-chip button { padding: 0 6px; line-height: 1.3; }
+.paste-note { margin: 0; font-size: 12px; font-weight: 600; }
+.paste-note:empty { display: none; }
 .empty { opacity: .6; margin-top: 40vh; text-align: center; }
 
 /* Full plan */

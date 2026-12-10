@@ -1,6 +1,6 @@
 import { createConnection } from "node:net";
 import { statSync } from "node:fs";
-import { mkdir, rename, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { SessionView } from "./session-types";
@@ -15,32 +15,94 @@ export interface DecisionRecord {
   decision: DecisionKind;
   overrides: { question: string; answer: string }[];
   text: string | null;
+  /** Absolute paths of the Attachments, in paste order. */
+  images: string[];
   at: string;
 }
 
-export interface DecisionInput extends Omit<DecisionRecord, "at"> {
+/** A pasted image as the renderer sends it. Main checks the bytes; the type is only a claim. */
+export type ImageInput = { type: "image/png" | "image/jpeg"; bytes: Uint8Array };
+
+export interface DecisionInput extends Omit<DecisionRecord, "at" | "images"> {
   /** null = the Session has no Inbox socket: write the record, report unreachable. */
   socketPath: string | null;
+  images?: ImageInput[];
 }
 
 /** What the renderer may send. Main takes planPath and the socket from its own Session view. */
-export type DecisionRequest = Pick<DecisionRecord, "sessionId" | "decision" | "planSha256" | "overrides" | "text">;
+export type DecisionRequest = Pick<DecisionRecord, "sessionId" | "decision" | "planSha256" | "overrides" | "text"> & { images?: ImageInput[] };
 
 export type Delivered = { status: "sent" | "unreachable"; recordPath: string };
 /** "in-flight" = a send for this Session is still running; the second one is refused. */
 export type SendResult = Delivered | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
 /** What the renderer may send for an Ask to a Turn end. Main takes the socket from its own Session view. */
-export type TurnAsk = { sessionId: string; text: string };
+export type TurnAsk = { sessionId: string; text: string; images?: ImageInput[] };
 export type AskResult = { status: "sent" | "unreachable" } | { status: "not-waiting" | "in-flight" };
 
 export const defaultDecisionsDir = (): string => join(homedir(), ".claude-center", "decisions");
+export const defaultAttachmentsDir = (): string => join(homedir(), ".claude-center", "attachments");
+
+export const MAX_IMAGES = 5;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // the Claude image limit
+const MAGIC: Record<ImageInput["type"], { bytes: number[]; ext: string }> = {
+  "image/png": { bytes: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], ext: "png" },
+  "image/jpeg": { bytes: [0xff, 0xd8, 0xff], ext: "jpg" },
+};
+
+/** The renderer is a trust boundary: check count, size, and that the bytes are the claimed type. */
+export function validateImages(images: unknown): ImageInput[] {
+  if (images === undefined) return [];
+  if (!Array.isArray(images) || images.length > MAX_IMAGES) throw new Error(`images must be an array of at most ${MAX_IMAGES}`);
+  for (const img of images) {
+    const magic = Object.hasOwn(MAGIC, img?.type) ? MAGIC[img.type as ImageInput["type"]].bytes : null;
+    if (!magic) throw new Error("an image must be PNG or JPEG");
+    const b = img.bytes;
+    if (!(b instanceof Uint8Array) || b.length === 0 || b.length > MAX_IMAGE_BYTES) throw new Error("an image must be 1 byte to 5 MB");
+    if (!magic.every((m, i) => b[i] === m)) throw new Error("the image bytes do not match its type");
+  }
+  return images.map(({ type, bytes }) => ({ type, bytes })); // named fields only
+}
+
+/** Temp file + rename for each image. Call only after every check passed. Returns the absolute paths. */
+async function writeAttachments(dir: string, sessionId: string, images: ImageInput[]): Promise<string[]> {
+  if (images.length === 0) return [];
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const at = Date.now();
+  return Promise.all(
+    images.map(async ({ type, bytes }, n) => {
+      const path = join(dir, `${sessionId}-${at}-${n + 1}.${MAGIC[type].ext}`);
+      await writeFile(`${path}.tmp`, bytes, { mode: 0o600 });
+      await rename(`${path}.tmp`, path);
+      return path;
+    }),
+  );
+}
+
+/** Delete Attachments older than maxAgeMs. Errors are logged, never thrown: this runs at app start. */
+export async function pruneAttachments(dir: string = defaultAttachmentsDir(), maxAgeMs = 7 * 24 * 3600_000, now = Date.now()): Promise<void> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") console.warn("prune attachments failed", e);
+    return;
+  }
+  for (const name of names) {
+    const p = join(dir, name);
+    try {
+      if (now - (await stat(p)).mtimeMs > maxAgeMs) await unlink(p);
+    } catch (e) {
+      console.warn("prune attachment failed", p, e);
+    }
+  }
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_HEX = /^[0-9a-f]{64}$/; // lowercase only: the gate compares with ===
 
 /** The renderer is a trust boundary: the sessionId goes into a file name. */
-function validate(r: Omit<DecisionRecord, "at">): void {
+function validate(r: Omit<DecisionRecord, "at" | "images">): void {
   if (!UUID.test(r.sessionId)) throw new Error("sessionId must be a UUID");
   if (!["go", "ask", "modify"].includes(r.decision)) throw new Error("bad decision");
   if (!SHA256_HEX.test(r.planSha256)) throw new Error("planSha256 must be 64 hex characters");
@@ -75,15 +137,19 @@ export async function writeDecisionRecord(dir: string, record: DecisionRecord): 
   return path;
 }
 
-export function wakeMessage(decision: DecisionKind, recordPath: string, planPath: string): string {
+/** Empty with no images, so a Wake message without images keeps its text. */
+const imageSentence = (images: string[]): string =>
+  images.length === 0 ? "" : ` It has ${images.length} image${images.length === 1 ? "" : "s"} from Jeremy: ${images.join(", ")}. Read each one.`;
+
+export function wakeMessage(decision: DecisionKind, recordPath: string, planPath: string, images: string[] = []): string {
   const head = `Claude Center: Decision record ${recordPath} holds`;
   if (decision === "go") {
     return `${head} Jeremy's go for ${planPath}. Read it, apply any overrides, and continue the plan.`;
   }
   if (decision === "ask") {
-    return `${head} a question from Jeremy about ${planPath}. Read it and answer. Do not change the plan.`;
+    return `${head} a question from Jeremy about ${planPath}. Read it and answer. Do not change the plan.${imageSentence(images)}`;
   }
-  return `${head} changes from Jeremy for ${planPath}. Read it, revise the plan, and stop at the gate again.`;
+  return `${head} changes from Jeremy for ${planPath}. Read it, revise the plan, and stop at the gate again.${imageSentence(images)}`;
 }
 
 /** One line, then close. No auth line, no reply read. */
@@ -104,25 +170,32 @@ export function sendWake(socketPath: string, text: string): Promise<"sent" | "un
 export async function sendDecision(
   input: DecisionInput,
   dir: string = defaultDecisionsDir(),
+  attachmentsDir: string = defaultAttachmentsDir(),
 ): Promise<Delivered> {
-  if (input.socketPath !== null) validateSocket(input.socketPath); // before any write
+  // Every check before any write.
+  if (input.socketPath !== null) validateSocket(input.socketPath);
+  const images = validateImages(input.images);
+  if (input.decision === "go" && images.length > 0) throw new Error("a go has no images");
   // Named fields only: extra keys from the renderer must not reach the record.
-  const recordPath = await writeDecisionRecord(dir, {
+  const fields = {
     sessionId: input.sessionId,
     planPath: input.planPath,
     planSha256: input.planSha256,
     decision: input.decision,
     overrides: input.overrides.map(({ question, answer }) => ({ question, answer })),
     text: input.text,
-    at: new Date().toISOString(),
-  });
+  };
+  validate(fields);
+  const paths = await writeAttachments(attachmentsDir, input.sessionId, images);
+  const recordPath = await writeDecisionRecord(dir, { ...fields, images: paths, at: new Date().toISOString() });
   // "sent" means flushed to the socket, not read by Claude.
   const status =
-    input.socketPath === null ? "unreachable" : await sendWake(input.socketPath, wakeMessage(input.decision, recordPath, input.planPath));
+    input.socketPath === null ? "unreachable" : await sendWake(input.socketPath, wakeMessage(input.decision, recordPath, input.planPath, paths));
   return { status, recordPath };
 }
 
-export const turnWakeMessage = (text: string): string => `Claude Center: a message from Jeremy: ${text}`;
+export const turnWakeMessage = (text: string, images: string[] = []): string =>
+  `Claude Center: a message from Jeremy: ${text}${images.length ? "\n\n" + imageSentence(images).trim() : ""}`;
 
 const inFlight = new Set<string>(); // shared by Decisions and Asks: one send per Session at a time
 
@@ -131,6 +204,7 @@ export async function sendForSession(
   req: DecisionRequest,
   views: SessionView[],
   dir: string = defaultDecisionsDir(),
+  attachmentsDir: string = defaultAttachmentsDir(),
 ): Promise<SendResult> {
   const view = views.find((v) => v.sessionId === req?.sessionId);
   if (!view?.gateStop || !view.plan) return { status: "not-waiting" };
@@ -154,22 +228,25 @@ export async function sendForSession(
         planSha256: req.planSha256,
         overrides: req.overrides,
         text: req.text,
+        images: req.images,
         planPath: view.planPath,
         socketPath: view.messagingSocketPath,
       },
       dir,
+      attachmentsDir,
     );
   } finally {
     inFlight.delete(view.sessionId);
   }
 }
 
-/** The IPC entry for an Ask to a Turn end. Writes no Decision record; the text goes inline in the Wake message. */
-export async function askSession(req: TurnAsk, views: SessionView[]): Promise<AskResult> {
+/** The IPC entry for an Ask to a Turn end. Writes no Decision record; the text and image paths go inline in the Wake message. */
+export async function askSession(req: TurnAsk, views: SessionView[], attachmentsDir: string = defaultAttachmentsDir()): Promise<AskResult> {
   if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
   if (typeof req.text !== "string" || !req.text.trim() || Buffer.byteLength(req.text) > 65536) {
     throw new Error("text must be a non-blank string of at most 64 KB");
   }
+  const images = validateImages(req.images);
   const view = views.find((v) => v.sessionId === req.sessionId);
   // Only a Turn end waits for an Ask. lastMessage is null for a busy Session, a new Session, and a Gate stop
   // (a Gate stop must go through a Decision: the gate needs the record).
@@ -179,7 +256,8 @@ export async function askSession(req: TurnAsk, views: SessionView[]): Promise<As
   try {
     if (view.messagingSocketPath === null) return { status: "unreachable" };
     validateSocket(view.messagingSocketPath);
-    return { status: await sendWake(view.messagingSocketPath, turnWakeMessage(req.text)) };
+    const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
+    return { status: await sendWake(view.messagingSocketPath, turnWakeMessage(req.text, paths)) };
   } finally {
     inFlight.delete(view.sessionId);
   }

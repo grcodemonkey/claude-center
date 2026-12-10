@@ -2,6 +2,7 @@ import { useEffect, useReducer, useRef, type ReactNode } from "react";
 import type { SessionView } from "../../main/session-types";
 import type { DecisionRequest, SendResult } from "../../preload/index.d";
 import { goBlocked, goLabel, initialState, isOverridden, overrideCount, reducer, toRequest } from "./decision-state";
+import { ImageChips, usePastedImages } from "./ImageChips";
 import { minutes } from "./minutes";
 
 type Plan = NonNullable<SessionView["plan"]>;
@@ -34,7 +35,8 @@ type Props = {
   session: SessionView & { plan: Plan };
   now: number;
   onOpenPlan: () => void;
-  onSend: (req: DecisionRequest) => void;
+  /** App reads the image bytes and adds them to the request. */
+  onSend: (req: Omit<DecisionRequest, "images">, images: File[]) => void;
   /** The reply to the last send, or "plan-changed" when the plan changed under the card. */
   status?: CardStatus | null;
 };
@@ -46,13 +48,14 @@ export function DecisionCard({ session, now, onOpenPlan, onSend, status = null }
   const m = minutes(session.statusSince, now);
   const [state, dispatch] = useReducer(reducer, initialState);
   const textBox = useRef<HTMLTextAreaElement>(null);
+  const pasted = usePastedImages();
   // Sent, unreachable, and in flight: this card is done.
   const locked = status === "sent" || status === "unreachable" || status === "pending";
   const blocked = locked || goBlocked(plan, state);
   const canSend = !locked && !!state.text.trim();
 
-  const go = () => !blocked && onSend(toRequest(session, state, "go"));
-  const sendText = () => canSend && state.mode && onSend(toRequest(session, state, state.mode));
+  const go = () => !blocked && onSend(toRequest(session, state, "go"), []); // a go has no images
+  const sendText = () => canSend && state.mode && onSend(toRequest(session, state, state.mode), pasted.images);
   const open = (mode: "ask" | "modify") => {
     dispatch({ type: "open", mode });
     setTimeout(() => textBox.current?.focus()); // after the box renders
@@ -185,7 +188,9 @@ export function DecisionCard({ session, now, onOpenPlan, onSend, status = null }
               disabled={locked}
               value={state.text}
               onChange={(e) => dispatch({ type: "text", value: e.target.value })}
+              onPaste={pasted.onPaste}
             />
+            <ImageChips images={pasted.images} note={pasted.note} disabled={locked} onRemove={pasted.remove} />
             <div className="buttons">
               <button type="button" id="send-text" className="primary" disabled={!canSend} aria-keyshortcuts="Meta+Enter" onClick={sendText}>
                 Send to session <kbd aria-hidden="true">⌘↩</kbd>

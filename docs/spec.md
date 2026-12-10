@@ -106,11 +106,18 @@ One file per Decision: `<sessionId>-<epoch ms>.json`.
   "decision": "go",
   "overrides": [{ "question": "Migrate dev, then prod, with separate gos?", "answer": "Dev only now" }],
   "text": null,
+  "images": [],
   "at": "2026-12-09T15:04:05.000Z"
 }
 ```
 
-`decision` is `go`, `ask`, or `modify`. `text` holds the Ask or Modify words.
+`decision` is `go`, `ask`, or `modify`. `text` holds the Ask or Modify words. `images` lists the absolute
+paths of the Attachments (empty for a `go`; a `go` with images is refused).
+
+Attachments: `~/.claude-center/attachments/<sessionId>-<epoch ms>-<n>.<png|jpg>` (dir 0700, files 0600),
+never in `decisions/`. Main checks each image before any file is written: PNG or JPEG by magic bytes
+(the claimed type must match), 5 MB at most, 5 images at most per send. On app start, main deletes
+Attachments older than 7 days.
 
 Gate change (`plan-gate.mjs`): after the human-turn check fails, allow when a record exists with
 `decision: "go"`, the same `sessionId` (from hook input `session_id`), the same `planPath`, and a
@@ -119,7 +126,7 @@ The gate keeps "fails open on any error".
 
 Write protection (accidental only), in `~/.claude/settings.json` `permissions.deny`:
 
-- `Write(~/.claude-center/**)`, `Edit(~/.claude-center/**)`
+- `Edit(~/.claude-center/**)` (it also covers `Write`)
 - `Bash(*claude-center/decisions*)`
 
 Add one line to the plan rules in `~/.claude/CLAUDE.md`: "Never create, edit, or delete files in
@@ -147,6 +154,9 @@ for trust):
 - `modify`: `Claude Center: Decision record <path> holds changes from Jeremy for <planPath>.
   Read it, revise the plan, and stop at the gate again.`
 
+With images, an `ask` or `modify` Wake message ends with: `It has N image(s) from Jeremy: <path>, <path>.
+Read each one.` With no images, the text is as above.
+
 ### `inbox-ui`
 
 Matches the two mockups in the interview doc.
@@ -157,11 +167,15 @@ Matches the two mockups in the interview doc.
 - Turn end card: title (`<Session label> · Your turn`), "waiting N min", the last assistant message as
   safe markdown, and **Ask** (⌘⇧A) with a text box and **Send to session** (⌘↩). The text goes inline in
   the Wake message (`Claude Center: a message from Jeremy: <text>`). No Decision record is written.
+  Pasted images go only in the Wake text, after a blank line: `It has N image(s) from Jeremy: <paths>. Read each one.`
 - Decision card: title (`<Session label> · <plan title>`), "waiting N min", Risks with a colored
   dot per level, Open questions with an **Accepted** / **Overridden** chip, Recommendations,
   **Open full plan**.
 - Actions: **Go with recommendations** (reads **Go with N overrides** when there are overrides),
   **Ask a question**, **Modify**. Ask and Modify share one text box and a **Send to session** button.
+- Paste: both text boxes (Decision card and Turn end card) take pasted PNG and JPEG images. Each shows as a
+  chip with a thumbnail and a remove button. A refused paste (other type, over 5 MB, a 6th image) shows a
+  line under the chips. Text is still required. The bytes go to main only on Send.
 - Full plan: rendered GitHub-flavored markdown, including tables, in its own pane.
 - Keyboard: every action is reachable without the mouse.
 - No notifications (BlackFlare sends them). App badge = the "Waiting for you" count (Gate stops + Turn ends).

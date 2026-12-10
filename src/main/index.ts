@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { askSession, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
+import { askSession, pruneAttachments, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
 import { listSessions, watchSessions } from "./session-reader";
 
 export const mainWindowOptions = {
@@ -30,6 +30,7 @@ function createWindow(): void {
 let stopWatching: (() => void) | undefined;
 
 app.whenReady().then(() => {
+  void pruneAttachments(); // deletes Attachments older than 7 days; never throws
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.

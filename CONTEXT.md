@@ -15,3 +15,4 @@ Use these terms in code, specs, commits, and chat. Do not use the synonyms in th
 | **Decision record** | A JSON file that the app writes for each Decision, in a directory that Claude must not write to. The gate reads it. | token, flag file |
 | **Inbox socket** | The Unix socket of a Session (`messagingSocketPath`). The app sends a Wake message to it. | channel, pipe |
 | **Wake message** | The one-line message that the app sends through the Inbox socket. It starts a new turn and points Claude at the Decision record, or holds Jeremy's Ask text for a Turn end. | prompt, command |
+| **Attachment** | An image that Jeremy pastes into an Ask or Modify text box. The app saves it in `~/.claude-center/attachments/`; the Decision record lists its path. | upload, screenshot file |

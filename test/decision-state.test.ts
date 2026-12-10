@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { goBlocked, goLabel, initialState, isOverridden, overrideCount, reducer, snapshotStays, toRequest, type CardAction } from "../src/renderer/src/decision-state";
+import {
+  addImages, goBlocked, goLabel, initialState, isOverridden, overrideCount, pastedFiles, readImages, reducer, snapshotStays, toRequest, type CardAction,
+} from "../src/renderer/src/decision-state";
 
 const plan = {
   sha256: "a".repeat(64),
@@ -75,4 +77,30 @@ it("keeps a Sent snapshot only while its Session is idle at the same plan", () =
 it("drops the snapshot when the status time changed while idle", () => {
   const snap = { plan: { sha256: "a" }, statusSince: 1 };
   expect(snapshotStays(snap, { status: "idle", statusSince: 2, plan: null })).toBe(false); // a busy turn between two reads
+});
+
+describe("pasted images", () => {
+  const file = (type: string, size = 10) => new File([new Uint8Array(size)], "x", { type });
+
+  it("adds PNG and JPEG, refuses other types, files over 5 MB, and a 6th image", () => {
+    const [png, jpg] = [file("image/png"), file("image/jpeg")];
+    expect(addImages([], [png, jpg])).toEqual({ images: [png, jpg], refused: null });
+    expect(addImages([png], [file("image/gif")])).toEqual({ images: [png], refused: "Only PNG and JPEG images can be pasted." });
+    expect(addImages([], [file("image/png", 5 * 1024 * 1024 + 1)]).refused).toBe("An image must be 5 MB or less.");
+    expect(addImages([], [file("image/png", 5 * 1024 * 1024)]).images).toHaveLength(1);
+    const r = addImages(Array(4).fill(png), [png, jpg]);
+    expect(r.images).toHaveLength(5);
+    expect(r.refused).toBe("You can send at most 5 images.");
+  });
+
+  it("takes no files from a text paste, so the paste is not blocked", () => {
+    expect(pastedFiles(null)).toEqual([]);
+    expect(pastedFiles({ files: [] as unknown as FileList })).toEqual([]);
+  });
+
+  it("reads the bytes at send time; the request of a go has no images", async () => {
+    const f = new File([new Uint8Array([0x89, 0x50])], "a.png", { type: "image/png" });
+    expect(await readImages([f])).toEqual([{ type: "image/png", bytes: new Uint8Array([0x89, 0x50]) }]);
+    expect(toRequest(session, initialState, "go")).not.toHaveProperty("images");
+  });
 });

@@ -2,13 +2,15 @@ import { useEffect, useRef, useState } from "react";
 import type { SessionView } from "../../main/session-types";
 import type { TurnAsk } from "../../preload/index.d";
 import { STATUS_LINE, type CardStatus } from "./DecisionCard";
+import { ImageChips, usePastedImages } from "./ImageChips";
 import { minutes } from "./minutes";
 import { PlanMarkdown } from "./PlanView";
 
 type Props = {
   session: SessionView & { lastMessage: string };
   now: number;
-  onAsk: (req: TurnAsk) => void;
+  /** App reads the image bytes and adds them to the request. */
+  onAsk: (req: Omit<TurnAsk, "images">, images: File[]) => void;
   status?: CardStatus | null;
 };
 
@@ -26,10 +28,11 @@ export function TurnCard({ session, now, onAsk, status = null }: Props) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const textBox = useRef<HTMLTextAreaElement>(null);
+  const pasted = usePastedImages();
   const locked = status === "sent" || status === "pending"; // unreachable stays open, so Jeremy can retry
   const canSend = !locked && !!text.trim();
 
-  const send = () => canSend && onAsk({ sessionId: session.sessionId, text });
+  const send = () => canSend && onAsk({ sessionId: session.sessionId, text }, pasted.images);
   const openBox = () => {
     setOpen(true);
     setTimeout(() => textBox.current?.focus()); // after the box renders
@@ -82,7 +85,16 @@ export function TurnCard({ session, now, onAsk, status = null }: Props) {
         {open && (
           <div className="text-box">
             <label htmlFor="ask-text">Your message for the Session</label>
-            <textarea id="ask-text" ref={textBox} rows={4} disabled={locked} value={text} onChange={(e) => setText(e.target.value)} />
+            <textarea
+              id="ask-text"
+              ref={textBox}
+              rows={4}
+              disabled={locked}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onPaste={pasted.onPaste}
+            />
+            <ImageChips images={pasted.images} note={pasted.note} disabled={locked} onRemove={pasted.remove} />
             <div className="buttons">
               <button type="button" id="send-text" className="primary" disabled={!canSend} aria-keyshortcuts="Meta+Enter" onClick={send}>
                 Send to session <kbd aria-hidden="true">⌘↩</kbd>

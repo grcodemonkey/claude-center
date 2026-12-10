@@ -1,4 +1,4 @@
-/* global process, console, document, window -- Node script; document is used inside page.evaluate */
+/* global process, console, document, window, Buffer, DataTransfer, File, ClipboardEvent -- Node script; the browser globals are used inside page.evaluate */
 // Launches the built app (npm run build first) against a fixture HOME, walks it by keyboard, asserts the
 // inbox acceptance, and writes the screenshots.
 // Usage: node scripts/capture-inbox.mjs [--out <dir>] [--before] [--keep]
@@ -6,8 +6,9 @@
 //   --keep    leave the temp HOME in place (open it by hand with HOME=<path> npx electron .)
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { crc32, deflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -21,6 +22,26 @@ const { values: opt } = parseArgs({
 });
 mkdirSync(opt.out, { recursive: true });
 const shot = (name) => join(opt.out, `${name}.png`);
+
+// A generated w×h PNG of one color (8-bit RGB), for the paste checks.
+function png(w, h, rgb) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(8 + data.length + 4);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // color type RGB
+  const row = Buffer.from([0, ...Array.from({ length: w }, () => rgb).flat()]); // filter byte 0, then pixels
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(Buffer.concat(Array(h).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
+}
 
 // --- Fixture HOME: 3 Gate stops + 1 Turn end + 2 working Sessions (same rules as src/main/session-reader.ts) ---
 const home = mkdtempSync(join(tmpdir(), "cc-inbox-"));
@@ -100,6 +121,13 @@ try {
     await page.screenshot({ path: shot("1-inbox-card-before") });
   } else {
     const text = (sel) => page.locator(sel).innerText();
+    // A paste event on the focused element, as a Cmd+V of image files makes it.
+    const paste = (files) =>
+      page.evaluate((files) => {
+        const dt = new DataTransfer();
+        for (const f of files) dt.items.add(new File([new Uint8Array(f.bytes)], f.name, { type: f.type }));
+        document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+      }, files.map((f) => ({ ...f, bytes: [...f.bytes] })));
     const focused = () => page.evaluate(() => ({ id: document.activeElement?.id, text: document.activeElement?.textContent ?? "" }));
 
     // Sidebar and card match the fixture.
@@ -220,6 +248,7 @@ try {
         decision: "go",
         overrides: [{ question: "How long is a link valid?", answer: "30 minutes" }],
         text: null,
+        images: [],
         at: undefined,
       },
     );
@@ -248,12 +277,35 @@ try {
     assert.equal((await focused()).id, "decision-text", "the text box has focus");
     await page.keyboard.type("Why store UTC and not the user time zone?");
     await page.locator("main").screenshot({ path: shot("7-ask-text-box-after") });
+
+    // ===== #19: paste images into the text box; main saves them as Attachments =====
+    const blue = png(48, 32, [60, 110, 220]);
+    const green = png(48, 32, [60, 170, 90]);
+    await paste([{ name: "a.png", type: "image/png", bytes: blue }, { name: "b.png", type: "image/png", bytes: green }]);
+    await page.locator(".text-box").screenshot({ path: shot("13-paste-chips-after") });
+    await paste([{ name: "c.gif", type: "image/gif", bytes: Buffer.from("GIF89a") }]);
+    await page.locator(".text-box").screenshot({ path: shot("14-refused-paste-after") });
+    assert.equal(await page.locator(".image-chip").count(), 2, "two chips, the GIF is refused");
+    assert.ok((await text(".text-box")).includes("Only PNG and JPEG images can be pasted."), "the refusal shows");
+    assert.equal(await page.inputValue("#decision-text"), "Why store UTC and not the user time zone?", "a paste of images adds no text");
+    await page.getByRole("button", { name: "Remove image 2" }).click();
+    assert.equal(await page.locator(".image-chip").count(), 1, "remove drops a chip");
+    await page.focus("#decision-text");
+    await paste([{ name: "b.png", type: "image/png", bytes: green }]);
+
     await page.keyboard.press("Meta+Enter");
     await page.getByText("Session not reachable").waitFor();
-    assert.deepEqual(
-      { decision: readRecord(beta).record.decision, text: readRecord(beta).record.text },
-      { decision: "ask", text: "Why store UTC and not the user time zone?" },
-    );
+    const betaRecord = readRecord(beta).record;
+    assert.deepEqual({ decision: betaRecord.decision, text: betaRecord.text }, { decision: "ask", text: "Why store UTC and not the user time zone?" });
+    const attachmentsDir = join(home, ".claude-center", "attachments");
+    assert.equal(betaRecord.images.length, 2, "the record lists two images");
+    assert.equal(statSync(attachmentsDir).mode & 0o777, 0o700, "attachments dir is 0700");
+    betaRecord.images.forEach((p, i) => {
+      assert.ok(p.startsWith(attachmentsDir + "/") && p.endsWith(".png"), `image ${i + 1} is in the attachments dir`);
+      assert.equal(statSync(p).mode & 0o777, 0o600, `image ${i + 1} is 0600`);
+      assert.deepEqual(readFileSync(p), [blue, green][i], `image ${i + 1} has the pasted bytes`);
+    });
+    writeFileSync(join(opt.out, "ask-record-with-images.json"), JSON.stringify(betaRecord, null, 2) + "\n");
     const clip = await app.evaluate(({ clipboard, shell }) => {
       const saved = clipboard.readText(); // put the user's clipboard back after the check
       globalThis.openedPaths = [];
@@ -323,14 +375,23 @@ try {
     await page.getByLabel("Your message for the Session").waitFor();
     assert.equal((await focused()).id, "ask-text", "the Ask box has focus");
     await page.keyboard.type("Yes, remove it in the same release.");
+    await paste([{ name: "z.png", type: "image/png", bytes: blue }]);
+    assert.equal(await page.locator(".image-chip").count(), 1, "the Turn end Ask box takes a paste too");
     await page.keyboard.press("Meta+Enter");
     await page.locator(".card .status", { hasText: "Sent" }).waitFor();
     for (let i = 0; i < 20 && zetaLines.length === 0; i++) await page.waitForTimeout(100);
     assert.equal(zetaLines.length, 1, "one Wake line for the Ask");
-    // copy of turnWakeMessage(...) in src/main/decision-sender.ts
+    // copy of turnWakeMessage(...) in src/main/decision-sender.ts; the image path goes only in the Wake text
+    const zetaImage = readdirSync(attachmentsDir).filter((n) => n.startsWith(`${zeta.sessionId}-`));
+    assert.equal(zetaImage.length, 1, "one Attachment for the Ask");
+    const zetaPath = join(attachmentsDir, zetaImage[0]);
+    assert.deepEqual(readFileSync(zetaPath), blue);
     assert.deepEqual(JSON.parse(zetaLines[0]), {
       type: "user",
-      message: { role: "user", content: "Claude Center: a message from Jeremy: Yes, remove it in the same release." },
+      message: {
+        role: "user",
+        content: `Claude Center: a message from Jeremy: Yes, remove it in the same release.\n\nIt has 1 image from Jeremy: ${zetaPath}. Read each one.`,
+      },
     });
     assert.equal(records(zeta).length, 0, "an Ask writes no Decision record");
     assert.ok(await page.locator("#ask").isDisabled(), "the card locks after Sent");

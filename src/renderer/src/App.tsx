@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionView } from "../../main/session-types";
 import type { DecisionRequest, TurnAsk } from "../../preload/index.d";
 import { DecisionCard, type CardStatus } from "./DecisionCard";
-import { snapshotStays } from "./decision-state";
+import { readImages, snapshotStays } from "./decision-state";
 import { PlanView } from "./PlanView";
 import { Sidebar } from "./Sidebar";
 import { TurnCard } from "./TurnCard";
@@ -62,12 +62,13 @@ export default function App() {
     setSeenSha((p) => ({ ...p, [selected.sessionId]: shownSha }));
   }
 
-  const send = async (view: SessionView, req: DecisionRequest) => {
+  // The card shows "Sending…" (and locks) before the image bytes are read, so a second press cannot send twice.
+  const send = async (view: SessionView, req: Omit<DecisionRequest, "images">, files: File[]) => {
     const key = `${view.sessionId}:${req.planSha256}`;
     setReplies((p) => ({ ...p, [key]: "pending" }));
     let status: CardStatus;
     try {
-      status = (await window.api.send(req)).status;
+      status = (await window.api.send({ ...req, images: await readImages(files) })).status;
     } catch (e) {
       console.warn("send failed", e);
       status = "error";
@@ -78,12 +79,12 @@ export default function App() {
 
   // An Ask to a Turn end: replies are keyed by the turn (its status time), so a new turn gets a fresh card.
   const turnKey = (v: SessionView) => `${v.sessionId}:turn:${v.statusSince}`;
-  const ask = async (view: SessionView, req: TurnAsk) => {
+  const ask = async (view: SessionView, req: Omit<TurnAsk, "images">, files: File[]) => {
     const key = turnKey(view);
     setReplies((p) => ({ ...p, [key]: "pending" }));
     let status: CardStatus;
     try {
-      status = (await window.api.ask(req)).status;
+      status = (await window.api.ask({ ...req, images: await readImages(files) })).status;
     } catch (e) {
       console.warn("ask failed", e);
       status = "error";
@@ -115,7 +116,7 @@ export default function App() {
             key={turnKey(selected)}
             session={{ ...selected, lastMessage: selected.lastMessage ?? "" }}
             now={now}
-            onAsk={(req) => void ask(selected, req)}
+            onAsk={(req, files) => void ask(selected, req, files)}
             status={sent[selected.sessionId]?.status ?? replies[turnKey(selected)] ?? null}
           />
         ) : showPlan ? (
@@ -130,7 +131,7 @@ export default function App() {
               setReplies(({ [key]: r, ...rest }) => (r === "plan-changed" ? rest : { ...rest, [key]: r })); // read again: clears the line
               setPlanFor(selected.sessionId);
             }}
-            onSend={(req) => void send(selected, req)}
+            onSend={(req, files) => void send(selected, req, files)}
             status={
               sent[selected.sessionId]?.status ??
               replies[`${selected.sessionId}:${selected.plan.sha256}`] ??

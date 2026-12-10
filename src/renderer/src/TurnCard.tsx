@@ -12,13 +12,21 @@ type Props = {
   status?: CardStatus | null;
 };
 
+// An Ask is not a Decision and a Turn end is not a gate: own words for these three lines.
+const TURN_LINE: Record<CardStatus, string> = {
+  ...STATUS_LINE,
+  "not-waiting": "This Session is no longer waiting for you.",
+  "in-flight": "A message for this Session is still on its way.",
+  error: "Could not send the message.",
+};
+
 /** The card of a Turn end: the last assistant message and an Ask box. */
 export function TurnCard({ session, now, onAsk, status = null }: Props) {
   const m = minutes(session.statusSince, now);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const textBox = useRef<HTMLTextAreaElement>(null);
-  const locked = status === "sent" || status === "unreachable" || status === "pending";
+  const locked = status === "sent" || status === "pending"; // unreachable stays open, so Jeremy can retry
   const canSend = !locked && !!text.trim();
 
   const send = () => canSend && onAsk({ sessionId: session.sessionId, text });
@@ -64,7 +72,7 @@ export function TurnCard({ session, now, onAsk, status = null }: Props) {
       <footer className="actions">
         {/* Always in the DOM, so a screen reader reads each new status. */}
         <p className="status" role="status">
-          {status && STATUS_LINE[status]}
+          {status && TURN_LINE[status]}
         </p>
         <div className="buttons">
           <button type="button" id="ask" disabled={locked} aria-keyshortcuts="Meta+Shift+A" onClick={openBox}>

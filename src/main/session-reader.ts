@@ -100,10 +100,19 @@ const MESSAGE_CAP = 16 * 1024;
 const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: string | null }>();
 
 /**
- * Text of the last non-sidechain assistant record with text blocks, capped at 16 KB; null if none or unreadable.
+ * Text of the last non-sidechain assistant record with text blocks after the last typed human turn; null if none or
+ * unreadable. Over 16 KB, the end is kept (a reply ends with its question).
  * Reads only the file tail, cached by mtime + size like readTranscriptApproval.
  * shortcut: a final message line longer than 256 KB reads as null; read a bigger tail if that shows up.
  */
+function keepEnd(t: string): string {
+  const b = Buffer.from(t);
+  if (b.length <= MESSAGE_CAP) return t;
+  let i = b.length - MESSAGE_CAP;
+  while (i < b.length && (b[i] & 0xc0) === 0x80) i++; // skip UTF-8 continuation bytes: start on a whole character
+  return "…" + b.subarray(i).toString("utf8");
+}
+
 export function readLastAssistantText(path: string): string | null {
   let fd: number | undefined;
   try {
@@ -124,11 +133,13 @@ export function readLastAssistantText(path: string): string | null {
       } catch {
         continue;
       }
-      if (rec?.type !== "assistant" || rec.isSidechain === true) continue;
+      if (rec?.isSidechain === true) continue;
+      if (rec?.type === "user" && rec.origin?.kind === "human") break; // an interrupted turn has no reply of its own
+      if (rec?.type !== "assistant" || rec.isApiErrorMessage === true) continue;
       const c = rec.message?.content;
       const texts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text) : [];
       const t = texts.join("\n\n").trim();
-      if (t) result = Buffer.byteLength(t) > MESSAGE_CAP ? Buffer.from(t).subarray(0, MESSAGE_CAP).toString("utf8") + "…" : t;
+      if (t) result = keepEnd(t);
     }
     lastTextCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
     return result;

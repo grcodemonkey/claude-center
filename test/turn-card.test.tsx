@@ -29,3 +29,13 @@ it("locks the card after Sent and shows the status line", () => {
   expect(askButton(html)).toContain("disabled");
   expect(html).not.toContain("Copy go and open Warp"); // no Decision, so no go to copy
 });
+
+it("uses Turn end words for its status lines, and an unreachable Ask stays open for a retry", () => {
+  expect(card("x", "not-waiting")).toContain("This Session is no longer waiting for you.");
+  expect(card("x", "in-flight")).toContain("A message for this Session is still on its way.");
+  expect(card("x", "error")).toContain("Could not send the message.");
+  for (const s of ["not-waiting", "in-flight", "error"] as const) expect(card("x", s)).not.toMatch(/gate|Decision/);
+  const html = card("x", "unreachable");
+  expect(html).toContain("Session not reachable");
+  expect(askButton(html)).not.toContain("disabled");
+});

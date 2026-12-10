@@ -89,7 +89,7 @@ export default function App() {
       status = "error";
     }
     setReplies((p) => ({ ...p, [key]: status }));
-    if (status === "sent" || status === "unreachable") setSent((p) => ({ ...p, [view.sessionId]: { view, status } }));
+    if (status === "sent") setSent((p) => ({ ...p, [view.sessionId]: { view, status } })); // unreachable: no snapshot, retry allowed
   };
 
   const showPlan = !!selected && planFor === selected.sessionId;

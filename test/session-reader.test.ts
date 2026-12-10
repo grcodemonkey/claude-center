@@ -122,10 +122,31 @@ describe("lastMessage", () => {
     const big = said("x".repeat(300 * 1024)); // longer than the tail: its cut line is dropped
     writeFileSync(p, [JSON.stringify(big), JSON.stringify(said("é".repeat(20000)))].join("\n"));
     const t = readLastAssistantText(p)!;
-    expect(t.startsWith("é")).toBe(true);
+    expect(t.startsWith("…é")).toBe(true); // the end is kept, cut on a character boundary
+    expect(t).not.toContain("\uFFFD");
     expect(Buffer.byteLength(t)).toBeLessThanOrEqual(16 * 1024 + 3);
-    expect(t.endsWith("…")).toBe(true);
     writeFileSync(p, JSON.stringify(big) + "\n" + JSON.stringify(toolOnly));
     expect(readLastAssistantText(p)).toBeNull(); // shortcut: a final message over 256 KB reads as null
+  });
+  it("a long message keeps its last line", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    writeFileSync(p, JSON.stringify(said("intro\n".repeat(5000) + "Should I remove the file store now?")));
+    const t = readLastAssistantText(p)!;
+    expect(t.startsWith("…")).toBe(true);
+    expect(t.endsWith("Should I remove the file store now?")).toBe(true);
+  });
+  it("stops at the last typed human turn, so an interrupted turn shows no older reply", () => {
+    const human = { type: "user", origin: { kind: "human" }, message: { content: "next task" } };
+    expect(turnEnd([said("old reply"), human, toolOnly]).lastMessage).toBeNull();
+    expect(turnEnd([said("old reply"), human, said("new reply")]).lastMessage).toBe("new reply");
+  });
+  it("skips an API error record", () =>
+    expect(turnEnd([said("real reply"), said("API Error: overloaded", { isApiErrorMessage: true })]).lastMessage).toBe("real reply"));
+  it("a file that shrinks is read again, not served from the cache", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    writeFileSync(p, JSON.stringify(said("a long first reply")));
+    expect(readLastAssistantText(p)).toBe("a long first reply");
+    writeFileSync(p, JSON.stringify(said("short")));
+    expect(readLastAssistantText(p)).toBe("short");
   });
 });

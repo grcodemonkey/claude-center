@@ -221,3 +221,57 @@ it("gate: a work-list record cannot satisfy plan-gate's hasGoRecord (it has no p
   for (const planPath of [c.planPath, s.list, ""]) expect(gate(goRec, planPath)).toBe(false);
   expect("planPath" in goRec || "planSha256" in goRec).toBe(false);
 });
+
+// --- review fixes (PR 41) ---
+
+it("a task ID that could leave the decisions folder is refused before any write", async () => {
+  const s = await setup();
+  const bad = { ...s.cards[0], taskId: "../../escape" }; // the reader refuses this title; this checks the writer alone
+  const v = { ...s.view, planCards: [bad] };
+  await expect(sendPlanDecision({ sessionId: v.sessionId, cardIds: [bad.id], action: "skip" }, [v], s.dir, s.att)).rejects.toThrow(/unsafe task ID/);
+  expect(await readdir(s.root)).not.toContain("escape");
+  await rm(s.root, { recursive: true });
+});
+
+it("a Session that goes idle during the writes is sent to, not held (fresh status)", async () => {
+  const s = await setup();
+  const sock = join(s.root, "s.sock");
+  const { lines } = await listening(sock);
+  const v = { ...s.view, status: "busy", messagingSocketPath: sock };
+  const res = await sendPlanDecision({ sessionId: v.sessionId, cardIds: [s.cards[0].id], action: "skip" }, [v], s.dir, s.att, () => [{ ...v, status: "idle" }]);
+  expect(res.status).toBe("sent");
+  expect(heldCardIds()).toEqual([]);
+  expect(await lines).toContain("skip CLIENTS-101");
+  await rm(s.root, { recursive: true });
+});
+
+it("a second Decision on a held Card is refused; release sends one held message per Session per call", async () => {
+  const s = await setup(["CLIENTS-101", "CLIENTS-103"]);
+  const v = { ...s.view, status: "busy" };
+  const skip = (id: string) => sendPlanDecision({ sessionId: v.sessionId, cardIds: [id], action: "skip" }, [v], s.dir, s.att);
+  expect((await skip(s.cards[0].id)).status).toBe("held");
+  expect((await skip(s.cards[0].id)).status).toBe("in-flight"); // go then skip must not both arrive
+  expect((await skip(s.cards[1].id)).status).toBe("held"); // another Card of the same Session may wait too
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  releaseHeld([{ ...v, status: "idle" }]); // no socket: the send fails, but only the first message is taken
+  expect(heldCardIds()).toEqual([s.cards[1].id]);
+  await new Promise((r) => setTimeout(r, 10)); // let the first send finish and free the Session
+  releaseHeld([{ ...v, status: "idle" }]);
+  expect(heldCardIds()).toEqual([]);
+  warn.mockRestore();
+  await rm(s.root, { recursive: true });
+});
+
+it("a card file that is gone is stale, not an error", async () => {
+  const s = await setup();
+  await rm(s.cards[0].planPath);
+  expect(await sendPlanDecision({ sessionId: s.view.sessionId, cardIds: [s.cards[0].id], action: "skip" }, [s.view], s.dir, s.att)).toEqual({ status: "stale" });
+  await rm(s.root, { recursive: true });
+});
+
+it("an override answer over 64 KB is refused", async () => {
+  const s = await setup();
+  const big = [{ cardId: s.cards[0].id, question: "No answer here?", answer: "x".repeat(65537) }];
+  await expect(sendPlanDecision({ sessionId: s.view.sessionId, cardIds: [s.cards[0].id], action: "go", overrides: big }, [s.view], s.dir, s.att)).rejects.toThrow(/64 KB/);
+  await rm(s.root, { recursive: true });
+});

@@ -41,7 +41,7 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | nul
 
 afterAll(async () => {
   // process.kill is not enough: the daemon revives a killed --bg Session. claude stop ends it for good.
-  for (const id of shortIds) await run("claude", ["stop", id]).catch(() => undefined);
+  for (const id of shortIds) await run("claude", ["stop", id]).catch((e) => console.warn(`claude stop ${id} failed; stop it by hand`, e));
   if (cwd && !process.env.CC_LIVE_CWD) await rm(cwd, { recursive: true, force: true }); // the transcript stays: Claude Code owns it
 });
 

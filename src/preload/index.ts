@@ -8,6 +8,8 @@ const api: Api = {
   noLiveCards: () => ipcRenderer.invoke("card:no-live"),
   planMarkdown: (cardId) => ipcRenderer.invoke("card:plan-markdown", cardId),
   copyReply: (cardId, openWarp = false) => ipcRenderer.invoke("reply:copy", cardId, openWarp),
+  answerBlock: (req) => ipcRenderer.invoke("session:answer-block", req),
+  contextTail: (sessionId) => ipcRenderer.invoke("session:context-tail", sessionId),
   ask: (req) => ipcRenderer.invoke("session:ask", req),
   copyGoAndOpenWarp: () => ipcRenderer.invoke("decision:copy-go-open-warp"),
   listSessions: () => ipcRenderer.invoke("sessions:list"),

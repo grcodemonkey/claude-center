@@ -69,7 +69,7 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
 .actions button { padding: 6px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; }
 .actions button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 .actions button:disabled { cursor: default; opacity: .45; }
-.actions kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: 4px; }
+.actions kbd, .block-lines kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: 4px; }
 .status { margin: 0 0 12px; min-height: 1.45em; display: flex; gap: 12px; align-items: center; font-weight: 600; }
 .text-box { display: grid; gap: 6px; margin-top: 14px; }
 .text-box label { font-size: 13px; font-weight: 600; }
@@ -97,3 +97,11 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
 .facts dt { font-size: 11px; letter-spacing: .06em; font-weight: 600; opacity: .6; }
 .facts dd { margin: 2px 0 0; }
 .card .markdown p, .card .markdown ul { margin: 4px 0; }
+.row.picked { box-shadow: inset 3px 0 0 Highlight; }
+.pick { grid-column: 2; font-size: 12px; font-weight: 600; color: Highlight; }
+.block-lines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.block-lines .question { margin-left: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; }
+.block-lines .question.current { border-color: Highlight; }
+.options { margin-top: 6px; }
+.option[aria-pressed="true"] { background: color-mix(in srgb, Highlight 30%, transparent); }
+.answer { font-size: 13px; font-weight: 600; margin: 4px 0 0; }

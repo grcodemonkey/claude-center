@@ -245,6 +245,13 @@ export function listSessions(home = homedir()): SessionView[] {
   return views;
 }
 
+/** Context tail: the end of the last assistant message of a Session that has a Card (Gate, Block, or Plan); null for any other. Main reads it; the renderer sends only the id. */
+export function contextTailFor(sessionId: unknown, views: SessionView[], home = homedir()): string | null {
+  const v = typeof sessionId === "string" ? views.find((x) => x.sessionId === sessionId) : undefined;
+  if (!v || !(v.gateStop || v.openDecisions.length || v.planCards.length)) return null;
+  return readLastAssistantText(transcriptPath(v.cwd, v.sessionId, home));
+}
+
 export function watchSessions(onChange: (list: SessionView[]) => void, home = homedir()): () => void {
   let last = "";
   const emit = () => {

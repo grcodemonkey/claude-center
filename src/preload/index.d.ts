@@ -29,6 +29,17 @@ export interface TurnAsk {
 
 export type AskResult = { status: "sent" | "unreachable" } | { status: "not-waiting" | "in-flight" };
 
+export interface BlockAnswers {
+  sessionId: string;
+  /** `block:<sessionId>:<message uuid>`. */
+  cardId: string;
+  /** Ids and answers only: main takes the questions from its own Session view. */
+  answers: { decisionId: string; answer: string }[];
+  images?: ImageInput[];
+}
+
+export type BlockResult = { status: "sent" | "unreachable" } | { status: "stale" | "not-waiting" | "in-flight" };
+
 export interface PlanDecisionRequest {
   sessionId: string;
   /** One id, or several for a multi-select go (plain go only). */
@@ -60,6 +71,10 @@ export interface Api {
   /** Put the Card's reply line on the clipboard (main builds it); with openWarp, open Warp too. false = unknown Card, nothing copied. */
   copyReply(cardId: string, openWarp?: boolean): Promise<boolean>;
   send(request: DecisionRequest): Promise<SendResult>;
+  /** Answer every line of a Block card in one Wake message (no Decision record). */
+  answerBlock(request: BlockAnswers): Promise<BlockResult>;
+  /** The end of the Session's last assistant message (Context tail); null when the Session has no Card or no message. */
+  contextTail(sessionId: string): Promise<string | null>;
   ask(request: TurnAsk): Promise<AskResult>;
   copyGoAndOpenWarp(): Promise<void>;
   listSessions(): Promise<SessionView[]>;

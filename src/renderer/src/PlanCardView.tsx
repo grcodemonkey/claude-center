@@ -31,6 +31,10 @@ type Props = {
   held: boolean;
   /** The grammar line from an unreachable send. */
   replyText: string | null;
+  /** Plan cards in the multi-select. With any, G sends one go for all of them (App checks each Card). */
+  selection?: { count: number; onGo: () => void };
+  /** A line from App about the selection (a blocked multi-go). */
+  note?: string | null;
   onOpenPlan: () => void;
   onSend: (req: PlanSend, images: File[]) => void;
 };
@@ -79,7 +83,7 @@ function ReplyButtons({ cardId, onNote }: { cardId: string; onNote: (note: strin
   );
 }
 
-export function PlanCardView({ card, live, state, dispatch, status, held, replyText, onOpenPlan, onSend }: Props) {
+export function PlanCardView({ card, live, state, dispatch, status, held, replyText, selection, note: selNote, onOpenPlan, onSend }: Props) {
   const textBox = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const pasted = usePastedImages();
@@ -89,7 +93,11 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
   const canSend = !locked && !!state.text.trim();
   const overrides = card.openQuestions.flatMap((q, i) => (isOverridden(state, i) ? [{ question: q.question, answer: state.overrides[i].trim() }] : []));
 
-  const go = (model?: "opus", action: "go" | "manual" = "go") => !blocked && onSend({ action, model, text: null, overrides }, []);
+  const multi = (selection?.count ?? 0) > 0;
+  const go = (model?: "opus", action: "go" | "manual" = "go") => {
+    if (multi && !model && action === "go") return selection!.onGo(); // O, M, R, X act on this Card only
+    if (!blocked) onSend({ action, model, text: null, overrides }, []);
+  };
   const skip = () => !locked && onSend({ action: "skip", text: null, overrides: [] }, []);
   const openRevise = () => {
     if (locked) return;
@@ -209,6 +217,7 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
         <p className="status" role="status">
           {line}
           {note && ` ${note}`}
+          {selNote && ` ${selNote}`}
         </p>
         {status === "unreachable" && live && replyText && (
           <div className="buttons">
@@ -217,7 +226,7 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
         )}
         {live ? (
           <div className="buttons">
-            <KeyButton id="go" label="Go" k="G" onClick={() => go()} disabled={blocked} primary />
+            <KeyButton id="go" label={multi ? `Go ${selection!.count} selected` : "Go"} k="G" onClick={() => go()} disabled={multi ? false : blocked} primary />
             <KeyButton id="go-opus" label="Go with opus" k="O" onClick={() => go("opus")} disabled={blocked} />
             <KeyButton id="go-manual" label="Go manual" k="M" onClick={() => go(undefined, "manual")} disabled={blocked} />
             <KeyButton id="revise" label="Revise" k="R" onClick={() => openRevise()} disabled={locked} />

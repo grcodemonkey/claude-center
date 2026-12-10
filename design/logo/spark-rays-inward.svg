@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs>
+  <path id="ray-short" d="M-5 0 L-2.5 -30 A2.5 2.5 0 0 1 2.5 -30 L5 0 Z"/>
+  <g id="in"><path d="M0 -46 L0 -26" stroke="#D97757" stroke-width="7" stroke-linecap="round"/><path d="M-9 -27 L9 -27 L0 -14 Z"/></g>
+</defs>
+<g fill="#D97757" transform="translate(50 50)">
+  <use href="#in"/><use href="#in" transform="rotate(90)"/><use href="#in" transform="rotate(180)"/><use href="#in" transform="rotate(270)"/>
+  <use href="#ray-short" transform="rotate(45) scale(1.2)"/><use href="#ray-short" transform="rotate(135) scale(1.2)"/><use href="#ray-short" transform="rotate(225) scale(1.2)"/><use href="#ray-short" transform="rotate(315) scale(1.2)"/>
+  <circle r="7"/>
+</g>
+</svg>

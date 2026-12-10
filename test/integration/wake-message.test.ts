@@ -19,7 +19,7 @@ async function findSession(sessionId: string): Promise<Session | null> {
     if (!f.endsWith(".json")) continue;
     try {
       const s = parseSession(JSON.parse(await readFile(join(dir, f), "utf8")));
-      if (s?.sessionId === sessionId) return s;
+      if (s?.sessionId.startsWith(sessionId)) return s;
     } catch {
       /* half-written file: try again on the next poll */
     }
@@ -55,8 +55,8 @@ it("wake-message-reaches-session", async () => {
   const fixed = process.env.CC_LIVE_CWD;
   cwd = fixed ?? (await mkdtemp(join(tmpdir(), "cc-live-")));
   const { stdout } = await run("claude", ["--bg", "--model", "haiku", "Reply with the single word OK."], { cwd });
-  // The stdout format is undocumented: take the first UUID, and fail with the raw output.
-  const id = stdout.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i)?.[0];
+  // stdout is "backgrounded · <8 hex chars>": a short id, the start of the full session id.
+  const id = stdout.match(/backgrounded\s\S+\s([0-9a-f]{8})\b/i)?.[1];
   if (!id) throw new Error(`no session id in claude --bg stdout:\n${stdout}`);
 
   const first = await waitFor(`a registry file for ${id}`, 30_000, () => findSession(id));
@@ -72,7 +72,7 @@ it("wake-message-reaches-session", async () => {
   await waitFor("status busy", 10_000, async () => (await findSession(id))?.status === "busy");
 
   // The registry cwd may be the real path of the temp folder (/var vs /private/var).
-  const lines = (await readFile(transcriptPath(idle.cwd, id, home), "utf8")).split("\n").filter(Boolean);
+  const lines = (await readFile(transcriptPath(idle.cwd, idle.sessionId, home), "utf8")).split("\n").filter(Boolean);
   const peer = lines
     .map((l) => JSON.parse(l) as { type?: string; origin?: { kind?: string } })
     .find((r) => r.type === "user" && r.origin?.kind === "peer");

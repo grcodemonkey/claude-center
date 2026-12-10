@@ -8,8 +8,9 @@ import { blockCardId } from "../src/main/block-card";
 import { answerBlock, blockLines, blockWakeMessage } from "../src/main/decision-sender";
 import { contextTailFor, transcriptPath } from "../src/main/session-reader";
 import type { OpenDecision, PlanCard, SessionView } from "../src/main/session-types";
-import { blockComplete, blockPairs, currentLine, groupSelection, optionAt, selectionOverrides } from "../src/renderer/src/block-state";
+import { blockComplete, blockPairs, completesSet, currentLine, droppedSelection, groupSelection, optionAt, selectionOverrides } from "../src/renderer/src/block-state";
 import { BlockCard } from "../src/renderer/src/BlockCard";
+import { ContextTail } from "../src/renderer/src/ContextTail";
 import { buildDeck } from "../src/renderer/src/deck-state";
 import { Deck } from "../src/renderer/src/Deck";
 
@@ -69,6 +70,7 @@ it("picks the current line, options by number, and knows when every line has an 
   expect(currentLine(ds, {}, null)).toBe(0);
   expect(currentLine(ds, { [ds[0].id]: "yes" }, null)).toBe(1);
   expect(currentLine(ds, { [ds[0].id]: "yes" }, 0)).toBe(0);
+  expect(currentLine(ds, { [ds[0].id]: "yes", [ds[1].id]: "5" }, null)).toBe(-1); // all answered: the keys do nothing
   expect(optionAt(ds[0], 2)).toBe("no");
   expect(optionAt(ds[0], 3)).toBeNull();
   expect(blockComplete(ds, { [ds[0].id]: "yes", [ds[1].id]: " " })).toBe(false);
@@ -130,4 +132,36 @@ it("gives the Context tail only for a Session that has a Card, and reads it by i
   expect(contextTailFor(SID, [view({ openDecisions: [], planCards: [plan("X-1")] })], home)).toBe("Done. **Next?**");
   expect(contextTailFor("nope", [v], home)).toBeNull();
   expect(contextTailFor({ sessionId: SID } as never, [v], home)).toBeNull();
+});
+
+it("sends only when an answer completes the set for the first time", () => {
+  const one = { [ds[0].id]: "yes" };
+  const all = { ...one, [ds[1].id]: "5" };
+  expect(completesSet(ds, {}, one)).toBe(false);
+  expect(completesSet(ds, one, all)).toBe(true);
+  expect(completesSet(ds, all, { ...all, [ds[0].id]: "no" })).toBe(false); // a changed answer does not send again
+});
+
+it("names a selected Card that is not in a live group any more", () => {
+  const a = plan("X-1");
+  const gone = plan("X-9");
+  const deck = buildDeck([view({ openDecisions: [], lastMessage: null, planCards: [a] })], [gone]);
+  expect(droppedSelection(deck, [a.id, gone.id, "plan:nope"])).toEqual([gone.id, "plan:nope"]);
+  expect(droppedSelection(deck, [a.id])).toEqual([]);
+});
+
+it("shows Send again only for an answered card that could not send", () => {
+  const all = { [ds[0].id]: "yes", [ds[1].id]: "5" };
+  const html = (answers: Record<string, string>, status: "unreachable" | "error" | null) =>
+    renderToStaticMarkup(<BlockCard session={view()} now={0} answers={answers} onAnswers={() => {}} onSend={() => {}} onAsk={() => {}} status={status} />);
+  expect(html(all, "unreachable")).toContain("Send again");
+  expect(html(all, "error")).toContain("Send again");
+  expect(html(all, null)).not.toContain("Send again");
+  expect(html({}, "unreachable")).not.toContain("Send again");
+});
+
+it("renders no raw HTML from the Context tail", () => {
+  const out = renderToStaticMarkup(<ContextTail markdown={'Hi <script>alert(1)</script>\n\n<img src=x onerror="alert(1)">'} onBack={() => {}} />);
+  expect(out).not.toMatch(/<script/i);
+  expect(out).not.toMatch(/<img/i);
 });

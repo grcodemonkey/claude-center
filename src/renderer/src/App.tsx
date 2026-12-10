@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanCard, SessionView } from "../../main/session-types";
 import type { BlockAnswers, DecisionRequest, TurnAsk } from "../../preload/index.d";
 import { unsentCardCount } from "../../main/card-count";
-import { groupSelection, selectionOverrides, type Answers } from "./block-state";
+import { droppedSelection, groupSelection, selectionOverrides, type Answers } from "./block-state";
 import { BlockCard } from "./BlockCard";
 import { ContextTail } from "./ContextTail";
 import { DecisionCard, type CardStatus } from "./DecisionCard";
@@ -81,7 +81,8 @@ export default function App() {
   if (Object.keys(planStatus).some((id) => !planIds.has(id))) setPlanStatus(keep);
   if (Object.keys(drafts).some((id) => !planIds.has(id))) setDrafts(keep);
   if (planText && !planIds.has(planText.key)) setPlanText(null);
-  if (picked.some((id) => !planIds.has(id))) setPicked((p) => p.filter((id) => planIds.has(id)));
+  const liveIds = new Set(deck.groups.flatMap((g) => g.cards.flatMap((c) => (c.plan ? [c.key] : [])))); // "No live Session" Cards cannot go
+  if (picked.some((id) => !liveIds.has(id))) setPicked((p) => p.filter((id) => liveIds.has(id)));
   const blockKeys = new Set(cards.flatMap((c) => (c.card.kind === "block" ? [c.card.key] : [])));
   if (Object.keys(blockAnswers).some((k) => !blockKeys.has(k))) setBlockAnswers((p) => Object.fromEntries(Object.entries(p).filter(([k]) => blockKeys.has(k))));
   if (tail && tail.key !== selKey) setTail(null);
@@ -162,6 +163,8 @@ export default function App() {
   };
   // G with a selection: one plain go per Session. Each Card follows the rule of a single go; one blocked Card blocks all.
   const goSelection = async () => {
+    const dropped = droppedSelection(deck, picked);
+    if (dropped.length) return setSelNote(`Nothing sent. ${dropped.map((id) => cards.find((c) => c.card.key === id)?.card.plan?.taskId ?? id).join(", ")} can no longer be sent. Press Esc and select again.`);
     const groups = groupSelection(deck, picked);
     const all = groups.flatMap((g) => g.cards);
     if (all.some((c) => planStatus[c.id] || heldIds.includes(c.id))) return setSelNote("A selected Card was already decided. Press Esc and select again.");
@@ -169,6 +172,8 @@ export default function App() {
     if (blocked) return setSelNote(`${blocked.taskId} has a question with no recommended answer. Override it, or remove it from the selection.`);
     setSelNote(null);
     setPicked([]);
+    // Lock every selected Card before the first await, so a second G cannot send one of them again as a single go.
+    setPlanStatus((p) => ({ ...p, ...Object.fromEntries(all.map((c) => [c.id, { status: "pending" as PlanStatus, replyText: null }])) }));
     for (const g of groups) await sendPlan(g.sessionId, g.cards, { action: "go", text: null }, selectionOverrides(g.cards, drafts) as { cardId: string; question: string; answer: string }[], []);
   };
   const draftDispatch = (id: string) => (a: CardAction) => setDrafts((p) => ({ ...p, [id]: reducer(p[id] ?? initialState, a) }));
@@ -214,7 +219,14 @@ export default function App() {
     if (sel.card.plan) void openPlanCardText(sel.card.key);
     else if (sel.card.kind === "gate") setPlanFor(sel.card.key);
   };
+  // Space acts from the page or a deck row only (a deck row keeps focus after ↑/↓), so Space on another button still presses it.
   // Space, Esc, L, ⌘⇧P: not in a text box, and L and Space not while another view is open.
+  const boxOpen = useRef(false); // a text box was open when the key went down (read before the Cards' own listeners close it)
+  useEffect(() => {
+    const onCapture = () => (boxOpen.current = !!document.querySelector("textarea, input[type=text]"));
+    window.addEventListener("keydown", onCapture, true);
+    return () => window.removeEventListener("keydown", onCapture, true);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.repeat || e.isComposing) return;
@@ -227,9 +239,9 @@ export default function App() {
       const t = toggle.current;
       if (overlay.current) return e.key === "Escape" ? setTail(null) : undefined; // Esc closes the Context tail; no other key acts under it
       if (nav.current.showPlan) return; // the plan view owns Esc
-      if (e.key === "Escape") return setPicked((p) => (p.length ? [] : p));
+      if (e.key === "Escape") return boxOpen.current ? undefined : setPicked((p) => (p.length ? [] : p)); // the Card's own Esc closes its box
       if (e.key === "l") ctxOpen.current();
-      else if (e.key === " " && t.plan && t.live && !t.decided) {
+      else if (e.key === " " && (document.activeElement === document.body || document.activeElement?.matches("nav .row")) && t.plan && t.live && !t.decided) {
         e.preventDefault(); // Space must not also press the focused deck row
         setSelNote(null);
         setPicked((p) => (p.includes(t.plan!.id) ? p.filter((id) => id !== t.plan!.id) : [...p, t.plan!.id]));

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SessionView } from "../../main/session-types";
 import type { BlockAnswers, TurnAsk } from "../../preload/index.d";
 import { blockCardId } from "../../main/block-card";
-import { blockComplete, blockPairs, currentLine, optionAt, type Answers } from "./block-state";
+import { blockComplete, blockPairs, completesSet, currentLine, optionAt, type Answers } from "./block-state";
 import { STATUS_LINE, type CardStatus } from "./DecisionCard";
 import { ImageChips, usePastedImages } from "./ImageChips";
 import { minutes } from "./minutes";
@@ -45,15 +45,19 @@ export function BlockCard({ session, now, answers, onAnswers, onSend, onAsk, sta
   const locked = status === "sent" || status === "pending"; // unreachable stays open, so Jeremy can retry
   const cur = currentLine(ds, answers, picked);
   const done = ds.filter((d) => answers[d.id]?.trim()).length;
+  const complete = blockComplete(ds, answers);
+  const needsRetry = complete && (status === "unreachable" || status === "error");
   const canAsk = !locked && !!text.trim();
 
+  const request = (a: Answers) => ({ sessionId: session.sessionId, cardId: blockCardId(ds)!, answers: blockPairs(ds, a) });
+  const sendAgain = () => !locked && complete && onSend(request(answers)); // a retry sends the stored answers unchanged
   const answer = (id: string, value: string) => {
     if (locked || !value.trim()) return;
     const next = { ...answers, [id]: value.trim() };
     onAnswers(next);
     setPicked(null); // the keys move on to the next line without an answer
     setOverride(null);
-    if (blockComplete(ds, next)) onSend({ sessionId: session.sessionId, cardId: blockCardId(ds)!, answers: blockPairs(ds, next) });
+    if (completesSet(ds, answers, next)) onSend(request(next));
   };
   const sendAsk = () => canAsk && onAsk({ sessionId: session.sessionId, text }, pasted.images);
   const openAsk = () => {
@@ -61,15 +65,15 @@ export function BlockCard({ session, now, answers, onAnswers, onSend, onAsk, sta
     setTimeout(() => askBox.current?.focus()); // after the box renders
   };
   const openOverride = () => {
-    if (locked) return;
+    if (locked || !ds[cur]) return;
     setDraft(answers[ds[cur].id] ?? "");
     setOverride(ds[cur].id);
   };
 
   // Latest handlers for the one window listener.
-  const keys = useRef({ answer, sendAsk, openAsk, openOverride, locked, ds, cur });
+  const keys = useRef({ answer, sendAsk, sendAgain, openAsk, openOverride, locked, ds, cur });
   useEffect(() => {
-    keys.current = { answer, sendAsk, openAsk, openOverride, locked, ds, cur };
+    keys.current = { answer, sendAsk, sendAgain, openAsk, openOverride, locked, ds, cur };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,6 +83,7 @@ export function BlockCard({ session, now, answers, onAnswers, onSend, onAsk, sta
         setAskOpen(false);
         return setOverride(null);
       }
+      const typing = inTextField(document.activeElement);
       if (k.locked) return;
       const d = k.ds[k.cur];
       if (e.metaKey) {
@@ -86,6 +91,13 @@ export function BlockCard({ session, now, answers, onAnswers, onSend, onAsk, sta
         if (e.key === "Enter" && document.activeElement === askBox.current) {
           e.preventDefault();
           k.sendAsk();
+        } else if (e.key === "Enter") {
+          if (!typing) {
+            e.preventDefault();
+            k.sendAgain();
+          }
+        } else if (typing && (key === "o" || /^[1-9]$/.test(e.key))) {
+          return; // ⌘1–9 and ⌘⇧O leave a focused text box alone
         } else if (e.shiftKey && key === "a") {
           e.preventDefault();
           k.openAsk();
@@ -189,6 +201,11 @@ export function BlockCard({ session, now, answers, onAnswers, onSend, onAsk, sta
           {status ? BLOCK_LINE[status] : `${done} of ${ds.length} answered`}
         </p>
         <div className="buttons">
+          {needsRetry && (
+            <button type="button" id="send-again" className="primary" aria-keyshortcuts="Meta+Enter" onClick={sendAgain}>
+              Send again <kbd aria-hidden="true">⌘↩</kbd>
+            </button>
+          )}
           <button type="button" id="ask" disabled={locked} aria-keyshortcuts="Meta+Shift+A" onClick={openAsk}>
             Ask <kbd aria-hidden="true">⌘⇧A</kbd>
           </button>

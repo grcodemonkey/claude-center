@@ -70,6 +70,15 @@ const zetaServer = createServer((c) => {
   c.on("end", () => zetaLines.push(...data.split("\n").filter(Boolean)));
 });
 await new Promise((r) => zetaServer.listen(zetaSock, r));
+// Theta (three Plan cards from a Work list) has its own socket too.
+const thetaSock = join(home, "t.sock");
+const thetaLines = [];
+const thetaServer = createServer((c) => {
+  let data = "";
+  c.on("data", (d) => (data += d));
+  c.on("end", () => thetaLines.push(...data.split("\n").filter(Boolean)));
+});
+await new Promise((r) => thetaServer.listen(thetaSock, r));
 const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes";
 const sessions = [
   { name: "Project Alpha", status: "idle", since: min(12), plan: "alpha.md", sock: alphaSock },
@@ -79,6 +88,7 @@ const sessions = [
   { name: "Project Epsilon", status: "idle", since: min(40) }, // a new Session: no assistant message, stays under Working
   { name: "Project Zeta", status: "idle", since: min(8), sock: zetaSock, last: ZETA_MESSAGE },
   { name: "Project Eta", status: "idle", since: min(6), last: "All done. The tests pass." }, // prose with no Decisions block: stays under Working
+  { name: "Project Theta", status: "idle", since: min(2), sock: thetaSock }, // no Gate stop; its Work list gives three Plan cards
 ];
 const registry = (s) => ({
   pid: process.pid, // this script, so the reader's liveness check passes
@@ -107,6 +117,17 @@ sessions.forEach((s, i) => {
   const lines = [turn, ...(reply || [])].map((r) => JSON.stringify(r) + "\n").join("");
   put(join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`), lines);
 });
+// Invented Work lists: demo-list links to Theta by its `Session:` line; orphan-list links to a Session that is not live.
+const planMd = (id, name) =>
+  `# ${id} — ${name}\n\n[${name}](https://tasks.example.com/t/${id})\n\n## Approach\nMake the change in one small commit.\n\n## Changes\n- one file\n\n## Evidence\nNo UI.\n\n## Route\ncode — small fix.\n\n## Build model\nsonnet — simple.\n\n## Size\nfits — one slice.\n\n## Risks\n- A snapshot test may need an update.\n\n## Open questions\n- Keep the old name too? → Recommended: no\n`;
+const workList = (name, sessionId, tasks) => {
+  const dir = join(home, ".claude", "plans", "work-list", name);
+  const rows = tasks.map(([id, task]) => `| feat/${id.toLowerCase()} | planned | ${id} | | ${task} | ${id}-plan.md | sonnet |`).join("\n");
+  put(join(dir, "state.md"), `# work-list state — list ${name}\nSession: ${sessionId}\n\n| Branch | Phase | ID | Note | Task | Plan | Model |\n|---|---|---|---|---|---|---|\n${rows}\n`);
+  for (const [id, task] of tasks) put(join(dir, `${id}-plan.md`), planMd(id, task));
+};
+workList("demo-list", sessions[7].sessionId, [["DEMO-101", "Add receipt footer"], ["DEMO-102", "Trim image sizes"], ["DEMO-103", "Rename export column"]]);
+workList("orphan-list", "ffffffff-ffff-4fff-8fff-ffffffffffff", [["DEMO-201", "Archive old exports"]]);
 console.log(`fixture HOME: ${home}`);
 
 // --- Launch the built app ---
@@ -129,18 +150,21 @@ try {
         for (const f of files) dt.items.add(new File([new Uint8Array(f.bytes)], f.name, { type: f.type }));
         document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
       }, files.map((f) => ({ ...f, bytes: [...f.bytes] })));
+    // Focus lands a moment after a box opens, so poll for it instead of checking at once.
+    const waitFocus = (id, why) =>
+      page.waitForFunction((id) => document.activeElement?.id === id, id, { timeout: 5000 }).catch(() => assert.fail(`${why}: focus is not on #${id}`));
     const focused = () => page.evaluate(() => ({ id: document.activeElement?.id, text: document.activeElement?.textContent ?? "" }));
 
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 4", "WORKING · 3", "Plan gate · 12 min", "Your turn · 8 min", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
-      assert.ok(side.includes(t), `sidebar shows "${t}"`);
+    for (const t of ["WAITING FOR YOU · 7", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+      assert.ok(side.includes(t), `deck shows "${t}"`);
     const at = (n) => side.indexOf(`Project ${n}`);
-    assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma"), "oldest first, Gate stops and Turn ends together");
+    assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma") && at("Gamma") < at("Theta"), "oldest group first, Gate stops and Turn ends together");
     assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
     assert.ok(at("Eta") > side.indexOf("WORKING"), "an idle Session with no Decisions block stays under Working");
-    assert.equal(await page.locator("nav li button").count(), 4, "only waiting rows are buttons");
+    assert.equal(await page.locator("nav li button").count(), 8, "only Cards are buttons: 4 + 3 live, 1 under No live Session");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
       assert.ok(card.includes(t), `card shows "${t}"`);
@@ -156,11 +180,11 @@ try {
     // Enter opens the plan; Back to card has focus; Enter goes back; Esc closes the plan too.
     await page.keyboard.press("Enter");
     await page.locator(".markdown table").waitFor();
-    assert.equal((await focused()).id, "back-to-card", "Back to card has focus");
+    await waitFocus("back-to-card", "Back to card has focus");
     await page.screenshot({ path: shot("2-plan-view-table-after") });
     await page.keyboard.press("Enter");
     await page.locator("#open-plan").waitFor();
-    assert.equal((await focused()).id, "open-plan", "focus returns to Open full plan");
+    await waitFocus("open-plan", "focus returns to Open full plan");
     await page.keyboard.press("Enter");
     await page.locator("#back-to-card").waitFor();
     await page.keyboard.press("Escape");
@@ -181,7 +205,7 @@ try {
     ]);
 
     // With the plan view open, Enter on another sidebar row (Shift+Tab back to it) shows that Session's card.
-    for (let i = 0; i < 10 && !(await focused()).text.includes("Project Beta"); i++) await page.keyboard.press("Shift+Tab");
+    await page.getByRole("button", { name: /Project Beta/ }).focus();
     await page.keyboard.press("Enter");
     await page.getByText("Plan has no fixed sections").waitFor();
     assert.equal(await page.locator(".plan-view").count(), 0, "a new selection shows its card, not the plan view");
@@ -193,7 +217,8 @@ try {
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());
     writeFileSync(join(opt.out, "badge-count.txt"), `app.getBadgeCount() = ${badge}\n`);
-    assert.equal(badge, 4, "Dock badge = the Waiting for you count");
+    // Badge = 3 Gate stops + 1 Turn end + 3 Plan cards of Theta (none held); the Plan card of a Session that is not live is not counted.
+    assert.equal(badge, 7, "Dock badge = Cards not yet sent");
 
     // ===== #8: Go, Overrides, Ask, and Modify =====
     const [alpha, beta, gamma, delta] = sessions;
@@ -264,10 +289,10 @@ try {
 
     // sent-then-leaves: the "Sent" card stays while Alpha is idle, then leaves when Alpha goes busy.
     await page.waitForTimeout(800); // let the watcher see the record
-    assert.ok((await text("nav")).includes("WAITING FOR YOU · 4"), "the sent card stays while the Session is idle");
+    assert.ok((await text("nav")).includes("WAITING FOR YOU · 7"), "the sent card stays while the Session is idle");
     await page.locator("main").screenshot({ path: shot("6-sent-after") });
     writeFileSync(alpha.file, JSON.stringify(registry({ ...alpha, status: "busy", since: Date.now() })));
-    await page.getByText("WAITING FOR YOU · 3").waitFor();
+    await page.getByText("WAITING FOR YOU · 6").waitFor();
     const nav = await text("nav");
     assert.ok(nav.indexOf("Project Alpha") > nav.indexOf("WORKING"), "Alpha shows under Working");
 
@@ -276,7 +301,7 @@ try {
     await page.getByText("Plan has no fixed sections").waitFor();
     await page.keyboard.press("Meta+Shift+A");
     await page.getByLabel("Your question for the Session").waitFor();
-    assert.equal((await focused()).id, "decision-text", "the text box has focus");
+    await waitFocus("decision-text", "the text box has focus");
     await page.keyboard.type("Why store UTC and not the user time zone?");
     await page.locator("main").screenshot({ path: shot("7-ask-text-box-after") });
 
@@ -375,7 +400,7 @@ try {
     // Cmd+Shift+A opens the box, Cmd+Enter sends one line with the text inline, and no record is written.
     await page.keyboard.press("Meta+Shift+A");
     await page.getByLabel("Your message for the Session").waitFor();
-    assert.equal((await focused()).id, "ask-text", "the Ask box has focus");
+    await waitFocus("ask-text", "the Ask box has focus");
     await page.keyboard.type("Yes, remove it in the same release.");
     await paste([{ name: "z.png", type: "image/png", bytes: blue }]);
     assert.equal(await page.locator(".image-chip").count(), 1, "the Turn end Ask box takes a paste too");
@@ -399,6 +424,84 @@ try {
     assert.ok(await page.locator("#ask").isDisabled(), "the card locks after Sent");
     writeFileSync(join(opt.out, "ask-wake-line.txt"), zetaLines[0] + "\n");
     await page.locator(".card").screenshot({ path: shot("12-your-turn-sent-after") });
+
+    // ===== #37 part A: Plan cards, keyboard only =====
+    const decisionFiles = () => readdirSync(decisionsDir).filter((n) => n.startsWith("wl-demo-list-"));
+    const waitLines = async (n) => {
+      for (let i = 0; i < 30 && thetaLines.length < n; i++) await page.waitForTimeout(100);
+      assert.equal(thetaLines.length, n, `${n} Wake line(s) on Theta's socket`);
+    };
+    const wakeOf = (i) => JSON.parse(thetaLines[i]).message.content;
+    await page.getByRole("button", { name: /DEMO-101/ }).click();
+    await page.getByRole("heading", { name: "DEMO-101 — Add receipt footer" }).waitFor();
+    const planCard = await text("main");
+    for (const t of ["Task link", "APPROACH", "Make the change in one small commit.", "Route", "code — small fix.", "Build model", "Size", "RISKS", "OPEN QUESTIONS · 1", "Recommended: no", "Accepted", "Open full plan"])
+      assert.ok(planCard.includes(t), `Plan card shows "${t}"`);
+    await page.screenshot({ path: shot("15-card-deck-after") });
+    await page.locator("main").screenshot({ path: shot("16-plan-card-after") });
+
+    // Open full plan: the text comes from main by Card id; Esc goes back.
+    await page.click("#open-plan");
+    await page.locator(".plan-view").waitFor();
+    assert.ok((await text(".plan-view")).includes("# DEMO-101") || (await text(".plan-view")).includes("DEMO-101 — Add receipt footer"), "the full plan shows");
+    await page.keyboard.press("Escape");
+    await page.locator("#go").waitFor();
+
+    // Keys never fire in a text box: R opens Revise, "g o x" is typed, nothing is sent; Esc closes the box.
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("heading", { name: "DEMO-103 — Rename export column" }).waitFor();
+    await page.keyboard.press("r");
+    await waitFocus("revise-text", "the Revise box has focus");
+    await page.keyboard.type("g o x");
+    assert.equal(await page.inputValue("#revise-text"), "g o x", "letters go to the box, not to the keys");
+    await page.keyboard.press("Escape");
+    await page.locator("#revise-text").waitFor({ state: "detached" });
+    await page.waitForTimeout(300);
+    assert.equal(thetaLines.length, 0, "no key fired from the text box");
+
+    // G on the first Card, O on the second, X on the third.
+    await page.keyboard.press("ArrowUp");
+    await page.keyboard.press("ArrowUp");
+    await page.getByRole("heading", { name: "DEMO-101 — Add receipt footer" }).waitFor();
+    await page.keyboard.press("g");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    await waitLines(1);
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("heading", { name: "DEMO-102 — Trim image sizes" }).waitFor();
+    await page.keyboard.press("o");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    await waitLines(2);
+    await page.keyboard.press("ArrowDown");
+    await page.getByRole("heading", { name: "DEMO-103 — Rename export column" }).waitFor();
+    await page.keyboard.press("x");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    await waitLines(3);
+    assert.match(wakeOf(0), /^go DEMO-101 — Claude Center: Decision record .+wl-demo-list-DEMO-101-\d+\.json\.\n1\. Keep the old name too\? → no$/);
+    assert.match(wakeOf(1), /^go DEMO-102 opus — Claude Center: Decision record /);
+    assert.match(wakeOf(2), /^skip DEMO-103 — Claude Center: Decision record /);
+    assert.equal(decisionFiles().length, 3, "one Decision record for each Plan card");
+    assert.ok((await text("nav")).split("Sent").length - 1 >= 3, "a sent Card stays marked in the deck");
+    assert.ok(await page.locator("#go").isDisabled(), "a sent Card is locked");
+    writeFileSync(join(opt.out, "plan-wake-lines.txt"), thetaLines.join("\n") + "\n");
+    await page.screenshot({ path: shot("17-plan-cards-sent-after") });
+
+    // A Card under No live Session: Copy reply and Open Warp only.
+    await page.getByRole("button", { name: /DEMO-201/ }).click();
+    await page.getByRole("heading", { name: "DEMO-201 — Archive old exports" }).waitFor();
+    assert.equal(await page.locator("#go").count(), 0, "no Go on a Card with no live Session");
+    const clip2 = await app.evaluate(({ clipboard }) => clipboard.readText());
+    try {
+      await page.getByRole("button", { name: "Copy reply", exact: true }).click();
+      await page.getByText("Copied").waitFor();
+      assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "go DEMO-201");
+      await page.getByRole("button", { name: "Copy reply and open Warp" }).click();
+      await page.waitForTimeout(300);
+      assert.equal((await app.evaluate(() => globalThis.openedPaths)).at(-1), "/Applications/Warp.app");
+    } finally {
+      await app.evaluate(({ clipboard }, saved) => clipboard.writeText(saved), clip2);
+    }
+    await page.screenshot({ path: shot("18-no-live-session-after") });
     console.log("all inbox checks passed");
   }
   console.log(`screenshots in ${opt.out}`);
@@ -406,5 +509,6 @@ try {
   await app.close();
   sockServer.close();
   zetaServer.close();
+  thetaServer.close();
   if (!opt.keep) rmSync(home, { recursive: true, force: true });
 }

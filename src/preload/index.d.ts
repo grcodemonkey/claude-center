@@ -1,4 +1,4 @@
-import type { SessionView } from "../main/session-types";
+import type { PlanCard, SessionView } from "../main/session-types";
 
 // Copies of the types in src/main/decision-sender.ts (that file imports Node, which the web tsconfig cannot read).
 // No planPath or socketPath: main takes both from its own Session view.
@@ -53,6 +53,12 @@ export interface Api {
   sendPlanDecision(request: PlanDecisionRequest): Promise<PlanSendResult>;
   /** Card ids whose Wake message waits for the Session to finish its step. */
   heldCardIds(): Promise<string[]>;
+  /** Plan cards of Work lists with no live Session. */
+  noLiveCards(): Promise<PlanCard[]>;
+  /** The Plan file text of a Card, by Card id; null when the Card is unknown or changed. */
+  planMarkdown(cardId: string): Promise<string | null>;
+  /** Put the reply line on the clipboard; with openWarp, open Warp too. */
+  copyReply(text: string, openWarp?: boolean): Promise<void>;
   send(request: DecisionRequest): Promise<SendResult>;
   ask(request: TurnAsk): Promise<AskResult>;
   copyGoAndOpenWarp(): Promise<void>;

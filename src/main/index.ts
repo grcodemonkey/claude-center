@@ -25,7 +25,8 @@ app.whenReady().then(() => {
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
   ipcMain.handle("decision:copy-go-open-warp", async () => {
     clipboard.writeText("go");
-    await shell.openPath("/Applications/Warp.app");
+    const err = await shell.openPath("/Applications/Warp.app"); // returns an error string, never throws
+    if (err) throw new Error(err);
   });
   createWindow();
   app.on("activate", () => {

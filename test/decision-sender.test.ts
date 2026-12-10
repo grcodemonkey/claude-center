@@ -64,16 +64,17 @@ it("sends one Wake line to the Inbox socket", async () => {
   const dir = await tmp();
   const socketPath = join(dir, "s.sock");
   let data = "";
-  const got = new Promise<void>((res) => {
+  let done!: () => void;
+  const got = new Promise<void>((res) => (done = res));
+  await new Promise<void>((listening) => {
     const server = createServer((c) => {
       c.on("data", (d) => (data += d));
       c.on("end", () => {
         server.close();
-        res();
+        done();
       });
-    }).listen(socketPath);
+    }).listen(socketPath, listening);
   });
-  await new Promise((r) => setTimeout(r, 50)); // let the server start listening
   const i = await input({ socketPath });
   const { status, recordPath } = await sendDecision(i, dir);
   await got;
@@ -98,5 +99,21 @@ it("refuses bad input and writes no file", async () => {
   await expect(sendDecision(await input({ sessionId: "../evil" }), dir)).rejects.toThrow();
   await expect(sendDecision(await input({ decision: "ask", text: " " }), dir)).rejects.toThrow();
   await expect(sendDecision(await input({ planSha256: "abc" }), dir)).rejects.toThrow();
+  await expect(sendDecision(await input({ planSha256: sha("x").toUpperCase() }), dir)).rejects.toThrow();
+  await expect(sendDecision(await input({ decision: "nope" as never }), dir)).rejects.toThrow();
   expect(await readdir(dir)).toEqual([]);
+});
+
+it("writes ask and modify records, and drops extra renderer keys", async () => {
+  for (const decision of ["ask", "modify"] as const) {
+    const dir = await tmp();
+    const i = { ...(await input({ decision, text: "why?" })), evil: "x" } as DecisionInput;
+    const { recordPath } = await sendDecision(i, dir);
+    const r = JSON.parse(await readFile(recordPath, "utf8"));
+    expect(r.decision).toBe(decision);
+    expect(r.text).toBe("why?");
+    expect(Object.keys(r).sort()).toEqual(
+      ["at", "decision", "overrides", "planPath", "planSha256", "sessionId", "text"],
+    );
+  }
 });

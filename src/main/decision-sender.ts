@@ -28,7 +28,7 @@ export interface SendResult {
 export const defaultDecisionsDir = (): string => join(homedir(), ".claude-center", "decisions");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const SHA256_HEX = /^[0-9a-f]{64}$/i;
+const SHA256_HEX = /^[0-9a-f]{64}$/; // lowercase only: the gate compares with ===
 
 /** The renderer is a trust boundary: the sessionId goes into a file name. */
 function validate(r: Omit<DecisionRecord, "at">): void {
@@ -44,7 +44,7 @@ export async function writeDecisionRecord(dir: string, record: DecisionRecord): 
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, `${record.sessionId}-${Date.now()}.json`);
   const tmp = `${path}.tmp`; // the gate skips names that do not end in .json
-  await writeFile(tmp, JSON.stringify(record, null, 2));
+  await writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 });
   await rename(tmp, path);
   return path;
 }
@@ -79,8 +79,17 @@ export async function sendDecision(
   input: DecisionInput,
   dir: string = defaultDecisionsDir(),
 ): Promise<SendResult> {
-  const { socketPath, ...rest } = input;
-  const recordPath = await writeDecisionRecord(dir, { ...rest, at: new Date().toISOString() });
+  // Named fields only: extra keys from the renderer must not reach the record.
+  const recordPath = await writeDecisionRecord(dir, {
+    sessionId: input.sessionId,
+    planPath: input.planPath,
+    planSha256: input.planSha256,
+    decision: input.decision,
+    overrides: input.overrides,
+    text: input.text,
+    at: new Date().toISOString(),
+  });
+  // "sent" means flushed to the socket, not read by Claude.
   const status = await sendWake(socketPath, wakeMessage(input.decision, recordPath, input.planPath));
   return { status, recordPath };
 }

@@ -8,12 +8,11 @@ import type { Session, SessionView } from "./session-types";
 export type { Session, SessionView };
 
 export type GatePlanFile = ParsedGatePlan & { path: string; mtimeMs: number; markdown: string };
+// The app is stricter than the gate: the gate lets an old plan's approval words clear it, but the app shows a Gate
+// stop only for a plan written after the last typed human turn. A Session with no typed turn is not a stop.
 // Gate rules this reader does not copy: permission_mode "plan" (the registry has no mode), a sidechain last
 // record (the gate allows it; we only count non-sidechain turns), and the transcript slug for non-BMP or very
 // long paths (the slug rule is inferred; a wrong path reads as "unreadable", which is not a stop).
-// Copies of the regexes in ~/.claude/hooks/plan-gate.mjs. Keep them in step with the gate.
-const APPROVAL = /\b(go|go ahead|approve[d]?|proceed|ship it|lgtm|do it)\b/i;
-const SKIP = /\b(skip plan|no plan|just do it)\b/i;
 
 /** Parse one registry file. An unknown shape returns null (hidden and logged by the caller). */
 export function parseSession(raw: unknown): Session | null {
@@ -51,12 +50,12 @@ export function transcriptPath(cwd: string, sessionId: string, home: string): st
   return join(home, ".claude", "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"), `${sessionId}.jsonl`);
 }
 
-/** Typed human turns, as the gate counts them. null = unreadable transcript (the gate allows then). */
-type Approval = { humanTurns: number; lastApprovalMs: number | null };
-const approvalCache = new Map<string, { mtimeMs: number; size: number; result: Approval }>();
+/** Time of the last typed human turn, in ms; null = no typed turn. The outer null = unreadable transcript. */
+type LastHuman = { lastHumanMs: number | null };
+const approvalCache = new Map<string, { mtimeMs: number; size: number; result: LastHuman }>();
 
 // Cached per path; the file is reread only when its mtime or size changes.
-export function readTranscriptApproval(path: string): Approval | null {
+export function readTranscriptApproval(path: string): LastHuman | null {
   let text: string;
   let st;
   try {
@@ -68,8 +67,7 @@ export function readTranscriptApproval(path: string): Approval | null {
     approvalCache.delete(path);
     return null;
   }
-  let humanTurns = 0;
-  let lastApprovalMs: number | null = null;
+  let lastHumanMs: number | null = null;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let rec;
@@ -87,10 +85,9 @@ export function readTranscriptApproval(path: string): Approval | null {
           ? c.map((p: unknown) => (typeof p === "string" ? p : ((p as { text?: string })?.text ?? ""))).join(" ")
           : "";
     if (!t.trim()) continue;
-    humanTurns++;
-    if (SKIP.test(t) || APPROVAL.test(t)) lastApprovalMs = Math.max(lastApprovalMs ?? 0, Date.parse(rec.timestamp) || 0);
+    lastHumanMs = Math.max(lastHumanMs ?? 0, Date.parse(rec.timestamp) || 0);
   }
-  const result = { humanTurns, lastApprovalMs };
+  const result = { lastHumanMs };
   approvalCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
   return result;
 }
@@ -151,15 +148,15 @@ export function readLastAssistantText(path: string): string | null {
   }
 }
 
-/** A Session is a Gate stop when it is idle, has typed human turns, and its plan has no approval newer than the plan. */
+/** A Session is a Gate stop when it is idle, has a typed human turn, and its plan is newer than the last one. */
 export function isGateStop(
   s: Pick<Session, "status" | "sessionId">,
   plan: GatePlanFile | null,
-  approval: { humanTurns: number; lastApprovalMs: number | null } | null,
+  human: LastHuman | null,
   records: DecisionRecord[],
 ): boolean {
-  if (s.status !== "idle" || !plan || !approval || approval.humanTurns === 0) return false;
-  if (approval.lastApprovalMs !== null && approval.lastApprovalMs >= plan.mtimeMs) return false;
+  if (s.status !== "idle" || !plan || !human || human.lastHumanMs === null) return false;
+  if (plan.mtimeMs <= human.lastHumanMs) return false;
   return !records.some(
     (r) => r.decision === "go" && r.sessionId === s.sessionId && r.planPath === plan.path && r.planSha256 === plan.sha256,
   );

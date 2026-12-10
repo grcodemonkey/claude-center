@@ -6,7 +6,7 @@ Use these terms in code, specs, commits, and chat. Do not use the synonyms in th
 | --- | --- | --- |
 | **Session** | One live Claude Code process. Claude Code lists it in `~/.claude/sessions/<pid>.json`. Usually one Session per client, in a Warp tab. | agent, tab, terminal |
 | **Gate plan** | The plan file that the plan gate checks: `~/.claude/plans/gate-<cwd slug>.md`. | spec, task |
-| **Gate stop** | A Session that is idle while its Gate plan has no approval newer than the plan file. | prompt, pause |
+| **Gate stop** | A Session that is idle while its Gate plan is newer than its last typed human turn, and has no `go` Decision record for the plan. | prompt, pause |
 | **Turn end** | A Session that is idle, is not a Gate stop, and has a last assistant message. The app shows it as "Your turn". | idle, done, finished |
 | **Decision card** | The app view of one Gate stop: summary, Risks, Open questions, Recommendations, and the actions. | dialog, popup |
 | **Open question** | A question in the Gate plan that has a recommended answer. | issue, TODO |

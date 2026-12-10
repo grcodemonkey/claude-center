@@ -71,8 +71,15 @@ describe("listSessions", () => {
   it("approval older than the plan does not", () => expect(stop({ turns: [{ text: "go" }] })).toBe(true));
   it("a peer go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, origin: "peer" }] })).toBe(true));
   it("a sidechain go does not", () => expect(stop({ turns: [{ text: "hi" }, { text: "go", at: AFTER, sidechain: true }] })).toBe(true));
-  it.each(["skip plan", "no plan", "just do it"])("skip words (%s) clear it", (text) =>
-    expect(stop({ turns: [{ text, at: AFTER }] })).toBe(false));
+  it("stale plan, typed turn newer, no approval word: Turn end with the last message", () => {
+    const v = view({ turns: [{ text: "what is this?", at: AFTER }], after: [{ type: "assistant", message: { content: [{ type: "text", text: "an answer" }] } }] })[0];
+    expect(v.gateStop).toBe(false);
+    expect(v.lastMessage).toBe("an answer");
+  });
+  it("a peer turn after the plan keeps it a Gate stop (modify rewrite)", () =>
+    expect(stop({ turns: [{ text: "hi" }, { text: "change it", at: AFTER, origin: "peer" }] })).toBe(true));
+  it("the app is stricter than the gate: a typed turn newer than the plan clears it, whatever the words", () =>
+    expect(stop({ turns: [{ text: "hmm", at: AFTER }] })).toBe(false));
   it("a matching go record clears it", () => expect(stop({ records: [{}] })).toBe(false));
   it.each([{ planSha256: "stale" }, { sessionId: "other" }, { decision: "ask" }, { planPath: "/else" }])(
     "a non-matching record %j does not",

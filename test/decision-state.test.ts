@@ -69,6 +69,10 @@ it("keeps a Sent snapshot only while its Session is idle at the same plan", () =
   expect(snapshotStays(snap, { status: "idle", statusSince: 1, plan: { sha256: "a" } })).toBe(true); // ask to an unreachable Session
   expect(snapshotStays(snap, { status: "idle", statusSince: 1, plan: { sha256: "b" } })).toBe(false); // new Gate stop after Modify
   expect(snapshotStays(snap, { status: "busy", statusSince: 1, plan: null })).toBe(false);
-  expect(snapshotStays(snap, { status: "idle", statusSince: 2, plan: null })).toBe(false); // a busy turn between two reads
   expect(snapshotStays(snap, undefined)).toBe(false); // exited
+});
+
+it("drops the snapshot when the status time changed while idle", () => {
+  const snap = { plan: { sha256: "a" }, statusSince: 1 };
+  expect(snapshotStays(snap, { status: "idle", statusSince: 2, plan: null })).toBe(false); // a busy turn between two reads
 });

@@ -28,4 +28,6 @@ export type SessionView = Omit<Session, "name"> & {
   gateStop: boolean;
   /** The parsed Gate plan and its raw text, from one read; set only for a Gate stop. */
   plan: (ParsedGatePlan & { markdown: string; mtimeMs: number }) | null;
+  /** Text of the last non-sidechain assistant message; set only for an idle Session that is not a Gate stop (a Turn end). */
+  lastMessage: string | null;
 };

@@ -152,6 +152,11 @@ for trust):
 Matches the two mockups in the interview doc.
 
 - Window: sidebar (Waiting for you, then Working) + Decision card.
+- Sidebar: "Waiting for you" lists every Gate stop ("Plan gate") and every Turn end ("Your turn"),
+  oldest first. "Working" lists the other Sessions: busy ones, and idle ones with no assistant message yet.
+- Turn end card: title (`<Session label> · Your turn`), "waiting N min", the last assistant message as
+  safe markdown, and **Ask** (⌘⇧A) with a text box and **Send to session** (⌘↩). The text goes inline in
+  the Wake message (`Claude Center: a message from Jeremy: <text>`). No Decision record is written.
 - Decision card: title (`<Session label> · <plan title>`), "waiting N min", Risks with a colored
   dot per level, Open questions with an **Accepted** / **Overridden** chip, Recommendations,
   **Open full plan**.
@@ -159,7 +164,7 @@ Matches the two mockups in the interview doc.
   **Ask a question**, **Modify**. Ask and Modify share one text box and a **Send to session** button.
 - Full plan: rendered GitHub-flavored markdown, including tables, in its own pane.
 - Keyboard: every action is reachable without the mouse.
-- No notifications (BlackFlare sends them). App badge = the number of Gate stops.
+- No notifications (BlackFlare sends them). App badge = the "Waiting for you" count (Gate stops + Turn ends).
 
 ## Tech Stack
 

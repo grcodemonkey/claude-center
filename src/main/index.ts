@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
-import { sendForSession, type DecisionRequest } from "./decision-sender";
+import { askSession, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
 import { listSessions, watchSessions } from "./session-reader";
 
 export const mainWindowOptions = {
@@ -31,6 +31,7 @@ let stopWatching: (() => void) | undefined;
 
 app.whenReady().then(() => {
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
+  ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
   ipcMain.handle("decision:copy-go-open-warp", async () => {
     clipboard.writeText("go");
@@ -39,7 +40,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("sessions:list", () => listSessions());
   stopWatching = watchSessions((list) => {
-    app.setBadgeCount(list.filter((s) => s.gateStop).length); // 0 clears the badge
+    app.setBadgeCount(list.filter((s) => s.gateStop || s.lastMessage !== null).length); // = Waiting for you; 0 clears the badge
     BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list));
   });
   createWindow();

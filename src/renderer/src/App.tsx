@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionView } from "../../main/session-types";
-import type { DecisionRequest } from "../../preload/index.d";
+import type { DecisionRequest, TurnAsk } from "../../preload/index.d";
 import { DecisionCard, type CardStatus } from "./DecisionCard";
 import { snapshotStays } from "./decision-state";
 import { PlanView } from "./PlanView";
 import { Sidebar } from "./Sidebar";
+import { TurnCard } from "./TurnCard";
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionView[]>([]);
@@ -41,11 +42,11 @@ export default function App() {
   const stays = (id: string) => !!sent[id] && snapshotStays(sent[id].view, sessions.find((s) => s.sessionId === id));
   if (Object.keys(sent).some((id) => !stays(id))) setSent((p) => Object.fromEntries(Object.entries(p).filter(([id]) => stays(id)))); // render-time adjust
 
-  // Oldest stop first; a Session with no time goes last.
+  // Gate stops and Turn ends, oldest first; a Session with no time goes last.
   const since = (s: SessionView) => s.statusSince ?? Number.MAX_SAFE_INTEGER;
   const waiting = sessions
     .map((s) => (stays(s.sessionId) ? sent[s.sessionId].view : s))
-    .filter((s) => s.gateStop && s.plan)
+    .filter((s) => (s.gateStop && s.plan) || s.lastMessage !== null)
     .sort((a, b) => since(a) - since(b));
   const working = sessions.filter((s) => !waiting.some((w) => w.sessionId === s.sessionId)); // a snapshot is not also working
   const selected = waiting.find((s) => s.sessionId === selectedId) ?? waiting[0];
@@ -75,6 +76,22 @@ export default function App() {
     if (status === "sent" || status === "unreachable") setSent((p) => ({ ...p, [view.sessionId]: { view, status } }));
   };
 
+  // An Ask to a Turn end: replies are keyed by the turn (its status time), so a new turn gets a fresh card.
+  const turnKey = (v: SessionView) => `${v.sessionId}:turn:${v.statusSince}`;
+  const ask = async (view: SessionView, req: TurnAsk) => {
+    const key = turnKey(view);
+    setReplies((p) => ({ ...p, [key]: "pending" }));
+    let status: CardStatus;
+    try {
+      status = (await window.api.ask(req)).status;
+    } catch (e) {
+      console.warn("ask failed", e);
+      status = "error";
+    }
+    setReplies((p) => ({ ...p, [key]: status }));
+    if (status === "sent" || status === "unreachable") setSent((p) => ({ ...p, [view.sessionId]: { view, status } }));
+  };
+
   const showPlan = !!selected && planFor === selected.sessionId;
   const back = useCallback(() => {
     backFromPlan.current = true;
@@ -91,8 +108,16 @@ export default function App() {
     <div className="app">
       <Sidebar waiting={waiting} working={working} selectedId={selected?.sessionId ?? null} now={now} onSelect={setSelectedId} />
       <main>
-        {!selected?.plan ? (
+        {!selected ? (
           <p className="empty">Nothing waits for you.</p>
+        ) : !selected.plan ? (
+          <TurnCard
+            key={turnKey(selected)}
+            session={{ ...selected, lastMessage: selected.lastMessage ?? "" }}
+            now={now}
+            onAsk={(req) => void ask(selected, req)}
+            status={sent[selected.sessionId]?.status ?? replies[turnKey(selected)] ?? null}
+          />
         ) : showPlan ? (
           <PlanView markdown={selected.plan.markdown} onBack={back} />
         ) : (

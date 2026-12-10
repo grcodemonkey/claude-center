@@ -30,6 +30,10 @@ export type Delivered = { status: "sent" | "unreachable"; recordPath: string };
 /** "in-flight" = a send for this Session is still running; the second one is refused. */
 export type SendResult = Delivered | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
+/** What the renderer may send for an Ask to a Turn end. Main takes the socket from its own Session view. */
+export type TurnAsk = { sessionId: string; text: string };
+export type AskResult = { status: "sent" | "unreachable" } | { status: "not-waiting" | "in-flight" };
+
 export const defaultDecisionsDir = (): string => join(homedir(), ".claude-center", "decisions");
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,7 +122,9 @@ export async function sendDecision(
   return { status, recordPath };
 }
 
-const inFlight = new Set<string>();
+export const turnWakeMessage = (text: string): string => `Claude Center: a message from Jeremy: ${text}`;
+
+const inFlight = new Set<string>(); // shared by Decisions and Asks: one send per Session at a time
 
 /** The IPC entry: trust only the Session view main just read, never renderer paths. Refusals write nothing. */
 export async function sendForSession(
@@ -153,6 +159,27 @@ export async function sendForSession(
       },
       dir,
     );
+  } finally {
+    inFlight.delete(view.sessionId);
+  }
+}
+
+/** The IPC entry for an Ask to a Turn end. Writes no Decision record; the text goes inline in the Wake message. */
+export async function askSession(req: TurnAsk, views: SessionView[]): Promise<AskResult> {
+  if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
+  if (typeof req.text !== "string" || !req.text.trim() || Buffer.byteLength(req.text) > 65536) {
+    throw new Error("text must be a non-blank string of at most 64 KB");
+  }
+  const view = views.find((v) => v.sessionId === req.sessionId);
+  // Only a Turn end waits for an Ask. lastMessage is null for a busy Session, a new Session, and a Gate stop
+  // (a Gate stop must go through a Decision: the gate needs the record).
+  if (!view || view.lastMessage === null) return { status: "not-waiting" };
+  if (inFlight.has(view.sessionId)) return { status: "in-flight" };
+  inFlight.add(view.sessionId);
+  try {
+    if (view.messagingSocketPath === null) return { status: "unreachable" };
+    validateSocket(view.messagingSocketPath);
+    return { status: await sendWake(view.messagingSocketPath, turnWakeMessage(req.text)) };
   } finally {
     inFlight.delete(view.sessionId);
   }

@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { parseDecisionsBlock } from "./decisions-block";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
 import type { DecisionRecord } from "./decision-sender";
-import { listWorkLists, noLiveSessionCards, planCardsFor, type WorkList } from "./work-list-reader";
+import { listWorkLists, noLiveSessionCards, planCardsFor, reportCardsFor, type WorkList } from "./work-list-reader";
 import type { Session, SessionView } from "./session-types";
 
 export type { Session, SessionView };
@@ -212,7 +212,7 @@ function readPlan(path: string): GatePlanFile | null {
 
 const workListDir = (home: string) => join(home, ".claude", "plans", "work-list");
 
-/** Plan cards of Work lists with no `Session:` line or no live Session ("No live Session"). Not on the renderer yet (card-deck-ui). */
+/** Plan and Report cards of Work lists with no `Session:` line or no live Session ("No live Session"). */
 export function listNoLiveSessionCards(views: SessionView[], home = homedir()) {
   return noLiveSessionCards(listWorkLists(workListDir(home)), new Set(views.map((v) => v.sessionId)));
 }
@@ -240,7 +240,7 @@ export function listSessions(home = homedir()): SessionView[] {
     const openDecisions = last?.uuid ? parseDecisionsBlock(last.text, `${s.sessionId}:${last.uuid}`) : [];
     const lastMessage = openDecisions.length ? keepEnd(last!.text) : null;
     // The card shows the same bytes (and sha256) that the stop check read; #8 sends that hash back.
-    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions, planCards: planCardsFor(workLists, s.sessionId) });
+    views.push({ ...rest, label: name ?? (basename(s.cwd) || s.cwd), planPath, gateStop, plan: gateStop ? plan : null, lastMessage, openDecisions, planCards: planCardsFor(workLists, s.sessionId), reportCards: reportCardsFor(workLists, s.sessionId) });
   }
   return views;
 }
@@ -248,7 +248,7 @@ export function listSessions(home = homedir()): SessionView[] {
 /** Context tail: the end of the last assistant message of a Session that has a Card (Gate, Block, or Plan); null for any other. Main reads it; the renderer sends only the id. */
 export function contextTailFor(sessionId: unknown, views: SessionView[], home = homedir()): string | null {
   const v = typeof sessionId === "string" ? views.find((x) => x.sessionId === sessionId) : undefined;
-  if (!v || !(v.gateStop || v.openDecisions.length || v.planCards.length)) return null;
+  if (!v || !(v.gateStop || v.openDecisions.length || v.planCards.length || v.reportCards.length)) return null;
   return readLastAssistantText(transcriptPath(v.cwd, v.sessionId, home));
 }
 

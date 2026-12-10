@@ -2,13 +2,13 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseOpenQuestions, section, unfencedLines } from "./gate-plan";
-import type { PlanCard } from "./session-types";
+import type { PlanCard, ReportCard } from "./session-types";
 
-export type { PlanCard };
+export type { PlanCard, ReportCard };
 
 export type WorkListState = { sessionId: string | null; rows: Record<string, string>[] };
-/** A Work list with its Plan cards. sessionId is null when state.md has no `Session:` line. */
-export type WorkList = { list: string; sessionId: string | null; planCards: PlanCard[] };
+/** A Work list with its Plan and Report cards. sessionId is null when state.md has no `Session:` line. */
+export type WorkList = { list: string; sessionId: string | null; planCards: PlanCard[]; reportCards: ReportCard[] };
 
 const cells = (line: string) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
 
@@ -60,6 +60,28 @@ export function parsePlanCard(bytes: Buffer, list: string, planPath: string): Pl
   };
 }
 
+const unmark = (l: string) => l.replace(/[*_`]/g, "").trim(); // `**Merge state:** merged` reads as `Merge state: merged`
+const urlIn = (l: string | undefined) => /https?:\/\/[^\s)>\]]+/.exec(l ?? "")?.[0] ?? null;
+
+/**
+ * Parse a Report file leniently: the format is free markdown, so every field except the id is best-effort (null or []).
+ * shortcut: evidence paths cannot hold spaces, and only the first line of a time entry is read; upgrade if the skill's reports need more.
+ */
+export function parseReportCard(bytes: Buffer, list: string, reportPath: string, taskId: string, taskName: string): ReportCard {
+  const markdown = bytes.toString("utf8");
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
+  const lines = unfencedLines(markdown);
+  const title = lines.find((l) => l.startsWith("# "))?.slice(2).trim() || taskName;
+  const urls = lines.filter((l) => urlIn(l));
+  const taskUrl = urlIn(urls.find((l) => /task/i.test(l)));
+  const prUrl = urlIn(urls.find((l) => /\/pull\/\d+/.test(l))) ?? urlIn(urls.find((l) => /\b(PR|pull request)\b/i.test(l)));
+  const mergeState = lines.map((l) => /^[-*\s]*merge(?:\s+state)?\s*[:—–-]\s*(.+)$/i.exec(unmark(l))?.[1]).find(Boolean) ?? null;
+  const evidence = [...new Set(lines.flatMap((l) => l.match(/[^\s`()"'<>[\]|]+\.(?:png|jpe?g)\b/gi) ?? []).filter((p) => !/^https?:/i.test(p)))];
+  const at = lines.findIndex((l) => /^[-*\s#]*time entry\b/i.test(unmark(l)));
+  const timeEntry = at < 0 ? null : unmark(lines[at]).replace(/^[-*\s#]*time entry\s*[:—–-]?\s*/i, "") || unmark(lines.slice(at + 1).find((l) => l.trim()) ?? "").replace(/^[-*\s]+/, "") || null;
+  return { id: `report:${list}:${taskId}:${sha256}`, list, taskId, title, reportPath, sha256, markdown, taskUrl, prUrl, mergeState, evidence, timeEntry };
+}
+
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The newest `<ID>-revN-plan.md` (N numeric), else `<ID>-plan.md`; null if neither exists.
@@ -74,6 +96,9 @@ function newestPlanFile(files: string[], id: string): string | null {
   return best?.name ?? null;
 }
 
+// A task ID names the record file (card-sender SAFE_ID): a row with another ID makes no Card, not a Card that always fails.
+const safeId = (id: string | undefined): id is string => !!id && /^[\w#-][\w.#-]*$/.test(id) && !id.includes("..");
+
 export function readWorkList(dir: string, list: string): WorkList | null {
   let state: WorkListState;
   let files: string[];
@@ -85,7 +110,7 @@ export function readWorkList(dir: string, list: string): WorkList | null {
   }
   const planCards: PlanCard[] = [];
   for (const row of state.rows) {
-    if (row.phase !== "planned" || !row.id) continue; // exact match: `build(ready11-15)` and `plan-only` make no Card
+    if (row.phase !== "planned" || !safeId(row.id)) continue; // exact match: `build(ready11-15)` and `plan-only` make no Card
     const name = newestPlanFile(files, row.id);
     if (!name) continue;
     try {
@@ -95,7 +120,17 @@ export function readWorkList(dir: string, list: string): WorkList | null {
       // plan vanished between readdir and read: no Card this time
     }
   }
-  return { list, sessionId: state.sessionId, planCards };
+  const reportCards: ReportCard[] = [];
+  for (const row of state.rows) {
+    const name = `${row.id}-report.md`;
+    if (row.phase !== "reported" || !safeId(row.id) || !files.includes(name)) continue; // the name must be a real entry of this folder
+    try {
+      reportCards.push(parseReportCard(readFileSync(join(dir, name)), list, join(dir, name), row.id, row.task || row.id));
+    } catch {
+      // report vanished between readdir and read: no Card this time
+    }
+  }
+  return { list, sessionId: state.sessionId, planCards, reportCards };
 }
 
 /** Every Work list under `<home>/.claude/plans/work-list/` (or any directory of list folders). */
@@ -113,9 +148,13 @@ export function listWorkLists(workListDir: string): WorkList[] {
 export const planCardsFor = (lists: WorkList[], sessionId: string): PlanCard[] =>
   lists.filter((l) => l.sessionId === sessionId).flatMap((l) => l.planCards);
 
-/** Plan cards for "No live Session": no `Session:` line, or a Session that is not in `liveIds`. */
-export const noLiveSessionCards = (lists: WorkList[], liveIds: Set<string>): PlanCard[] =>
-  lists.filter((l) => !l.sessionId || !liveIds.has(l.sessionId)).flatMap((l) => l.planCards);
+/** Report cards of the Work lists that link to this Session. */
+export const reportCardsFor = (lists: WorkList[], sessionId: string): ReportCard[] =>
+  lists.filter((l) => l.sessionId === sessionId).flatMap((l) => l.reportCards);
+
+/** Plan and Report cards for "No live Session": no `Session:` line, or a Session that is not in `liveIds`. */
+export const noLiveSessionCards = (lists: WorkList[], liveIds: Set<string>): (PlanCard | ReportCard)[] =>
+  lists.filter((l) => !l.sessionId || !liveIds.has(l.sessionId)).flatMap((l) => [...l.planCards, ...l.reportCards]);
 
 /** The Plan file text of one Card, found by Card id in main's own list. Null when the id is unknown or the file changed since (stale). */
 export function planMarkdownFor(cards: PlanCard[], cardId: string): string | null {

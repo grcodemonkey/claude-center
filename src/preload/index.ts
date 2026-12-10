@@ -4,6 +4,7 @@ import type { Api } from "./index.d";
 const api: Api = {
   send: (decision) => ipcRenderer.invoke("decision:send", decision),
   sendPlanDecision: (req) => ipcRenderer.invoke("card:send-plan", req),
+  sendReportDecision: (req) => ipcRenderer.invoke("card:send-report", req),
   heldCardIds: () => ipcRenderer.invoke("card:held"),
   noLiveCards: () => ipcRenderer.invoke("card:no-live"),
   planMarkdown: (cardId) => ipcRenderer.invoke("card:plan-markdown", cardId),

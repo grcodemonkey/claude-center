@@ -93,6 +93,7 @@ const listenOn = async (name) => {
 };
 const iotaIn = await listenOn("i.sock");
 const kappaIn = await listenOn("k.sock");
+const lambdaIn = await listenOn("l.sock"); // Lambda: two Report cards from a Work list
 const IOTA_MESSAGE = "Moved the **cookie store** to Redis.\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes\n- Keep the old cookie name? — Options: keep / rename — Recommended: keep";
 const ZETA_MESSAGE = "Done. I moved the **session store** to Redis.\n\n- Login keeps working after a restart\n- Old cookies are still read\n\n## Open decisions\n- Remove the file store now? — Options: yes / no — Recommended: yes";
 const sessions = [
@@ -106,6 +107,7 @@ const sessions = [
   { name: "Project Theta", status: "idle", since: min(2), sock: thetaSock }, // no Gate stop; its Work list gives three Plan cards
   { name: "Project Iota", status: "idle", since: min(1), sock: iotaIn.sock, last: IOTA_MESSAGE },
   { name: "Project Kappa", status: "idle", since: min(1), sock: kappaIn.sock, last: "Planning is done. Two tasks wait for your go." }, // prose only; its Work list gives two Plan cards
+  { name: "Project Lambda", status: "idle", since: min(1), sock: lambdaIn.sock, last: "Both tasks are built. Two reports wait for you." },
 ];
 const registry = (s) => ({
   pid: process.pid, // this script, so the reader's liveness check passes
@@ -119,7 +121,7 @@ const registry = (s) => ({
 });
 sessions.forEach((s, i) => {
   const cwd = (s.cwd = `/work/${s.name.toLowerCase().replace(/\W/g, "")}`);
-  const sessionId = (s.sessionId = `00000000-0000-4000-8000-00000000000${i}`); // the sender refuses non-UUIDs
+  const sessionId = (s.sessionId = `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`); // the sender refuses non-UUIDs
   s.file = join(home, ".claude", "sessions", `${i}.json`);
   put(s.file, JSON.stringify(registry(s)));
   s.planPath = join(home, ".claude", "plans", `gate-${cwd.slice(1).replace(/\//g, "-")}.md`);
@@ -145,6 +147,16 @@ const workList = (name, sessionId, tasks) => {
 };
 workList("demo-list", sessions[7].sessionId, [["DEMO-101", "Add receipt footer"], ["DEMO-102", "Trim image sizes"], ["DEMO-103", "Rename export column"]]);
 workList("multi-list", sessions[9].sessionId, [["DEMO-301", "Add gift wrap option"], ["DEMO-302", "Fix footer spacing"]]);
+// Report cards: `reported` rows with a `<ID>-report.md`; the evidence paths are listed as text.
+const reportMd = (id, name) =>
+  `# ${id} — ${name}\n\n- **Task:** [${name}](https://tasks.example.com/t/${id})\n- **PR:** [#${id.slice(-1)}](https://git.example.com/acme/shop/pull/${id.slice(-1)})\n- **Merge state:** open, checks passing\n\n## Evidence\n- /tmp/demo-shots/${id}-before.png\n- /tmp/demo-shots/${id}-after.png\n\n## Draft comment\n**What changed**\n\n- Customers see the new option in the cart.\n\n## Time entry\n1 hour — Added the option to the cart\n`;
+{
+  const dir = join(home, ".claude", "plans", "work-list", "report-list");
+  const tasks = [["DEMO-401", "Add gift note"], ["DEMO-402", "Show stock level"]];
+  const rows = tasks.map(([id, task]) => `| feat/${id.toLowerCase()} | reported | ${id} | | ${task} | ${id}-plan.md | sonnet |`).join("\n");
+  put(join(dir, "state.md"), `# work-list state — list report-list\nSession: ${sessions[10].sessionId}\n\n| Branch | Phase | ID | Note | Task | Plan | Model |\n|---|---|---|---|---|---|---|\n${rows}\n`);
+  for (const [id, task] of tasks) put(join(dir, `${id}-report.md`), reportMd(id, task));
+}
 workList("orphan-list", "ffffffff-ffff-4fff-8fff-ffffffffffff", [["DEMO-201", "Archive old exports"]]);
 console.log(`fixture HOME: ${home}`);
 
@@ -176,13 +188,13 @@ try {
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 10", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 12", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `deck shows "${t}"`);
     const at = (n) => side.indexOf(`Project ${n}`);
     assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma") && at("Gamma") < at("Theta"), "oldest group first, Gate stops and Turn ends together");
     assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
     assert.ok(at("Eta") > side.indexOf("WORKING"), "an idle Session with no Decisions block stays under Working");
-    assert.equal(await page.locator("nav li button").count(), 11, "only Cards are buttons: 5 + 5 live, 1 under No live Session");
+    assert.equal(await page.locator("nav li button").count(), 13, "only Cards are buttons: 5 + 5 + 2 Report cards live, 1 under No live Session");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
       assert.ok(card.includes(t), `card shows "${t}"`);
@@ -235,8 +247,8 @@ try {
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());
     writeFileSync(join(opt.out, "badge-count.txt"), `app.getBadgeCount() = ${badge}\n`);
-    // Badge = 3 Gate stops + 2 Turn ends + 3 Plan cards of Theta + 2 of Kappa (none held); the Plan card of a Session that is not live is not counted.
-    assert.equal(badge, 10, "Dock badge = Cards not yet sent");
+    // Badge = 3 Gate stops + 2 Turn ends + 3 Plan cards of Theta + 2 of Kappa + 2 Report cards of Lambda (none held); the Plan card of a Session that is not live is not counted.
+    assert.equal(badge, 12, "Dock badge = Cards not yet sent");
 
     // ===== #8: Go, Overrides, Ask, and Modify =====
     const [alpha, beta, gamma, delta] = sessions;
@@ -307,10 +319,10 @@ try {
 
     // sent-then-leaves: the "Sent" card stays while Alpha is idle, then leaves when Alpha goes busy.
     await page.waitForTimeout(800); // let the watcher see the record
-    assert.ok((await text("nav")).includes("WAITING FOR YOU · 10"), "the sent card stays while the Session is idle");
+    assert.ok((await text("nav")).includes("WAITING FOR YOU · 12"), "the sent card stays while the Session is idle");
     await page.locator("main").screenshot({ path: shot("6-sent-after") });
     writeFileSync(alpha.file, JSON.stringify(registry({ ...alpha, status: "busy", since: Date.now() })));
-    await page.getByText("WAITING FOR YOU · 9").waitFor();
+    await page.getByText("WAITING FOR YOU · 11").waitFor();
     const nav = await text("nav");
     assert.ok(nav.indexOf("Project Alpha") > nav.indexOf("WORKING"), "Alpha shows under Working");
 
@@ -600,6 +612,41 @@ try {
       await app.evaluate(({ clipboard }, saved) => clipboard.writeText(saved), clip2);
     }
     await page.screenshot({ path: shot("18-no-live-session-after") });
+
+    // ===== #38: Report cards, keyboard only =====
+    const lambdaWake = async (n) => {
+      for (let i = 0; i < 30 && lambdaIn.lines.length < n; i++) await page.waitForTimeout(100);
+      assert.equal(lambdaIn.lines.length, n, `${n} Wake line(s) on Lambda's socket`);
+      return JSON.parse(lambdaIn.lines[n - 1]).message.content;
+    };
+    await page.getByRole("button", { name: /DEMO-401/ }).click();
+    await page.getByRole("heading", { name: "DEMO-401 — Add gift note" }).waitFor();
+    const reportCard = await text("main");
+    for (const t of ["Report card · report-list", "Task link", "PR link", "Merge state", "open, checks passing", "EVIDENCE · 2", "/tmp/demo-shots/DEMO-401-before.png", "TIME ENTRY", "1 hour — Added the option to the cart", "Customers see the new option in the cart.", "Post", "Post with edits", "Fix PR"])
+      assert.ok(reportCard.includes(t), `Report card shows "${t}"`);
+    await page.locator("main").screenshot({ path: shot("24-report-card-after") });
+    await page.keyboard.press("p");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    assert.match(await lambdaWake(1), /^post DEMO-401 — Claude Center: Decision record .+wl-report-list-DEMO-401-\d+\.json\.$/);
+    const rec = JSON.parse(readFileSync(join(decisionsDir, readdirSync(decisionsDir).find((n) => n.startsWith("wl-report-list-DEMO-401-"))), "utf8"));
+    assert.equal(rec.decision, "post");
+    assert.equal(rec.text, null);
+    assert.ok(await page.locator("#post").isDisabled(), "a sent Report card is locked");
+
+    // E: the box takes letters (no key fires), ⌘↩ sends the edits.
+    await page.getByRole("button", { name: /DEMO-402/ }).click();
+    await page.getByRole("heading", { name: "DEMO-402 — Show stock level" }).waitFor();
+    await page.keyboard.press("e");
+    await waitFocus("report-text", "the edits box has focus");
+    await page.keyboard.type("p f e Shorter please.");
+    assert.equal(await page.inputValue("#report-text"), "p f e Shorter please.", "letters go to the box, not to the keys");
+    assert.equal(lambdaIn.lines.length, 1, "no key fired from the text box");
+    await page.screenshot({ path: shot("25-report-edits-before-send") });
+    await page.keyboard.press("Meta+Enter");
+    await page.locator(".card .status", { hasText: "Sent" }).waitFor();
+    assert.match(await lambdaWake(2), /^post DEMO-402: p f e Shorter please\. — Claude Center: Decision record .+wl-report-list-DEMO-402-\d+\.json\.$/);
+    writeFileSync(join(opt.out, "report-wake-lines.txt"), lambdaIn.lines.join("\n") + "\n");
+    await page.screenshot({ path: shot("26-report-cards-sent-after") });
     console.log("all inbox checks passed");
   }
   console.log(`screenshots in ${opt.out}`);
@@ -610,5 +657,6 @@ try {
   thetaServer.close();
   iotaIn.server.close();
   kappaIn.server.close();
+  lambdaIn.server.close();
   if (!opt.keep) rmSync(home, { recursive: true, force: true });
 }

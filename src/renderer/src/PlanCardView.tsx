@@ -39,9 +39,9 @@ type Props = {
   onSend: (req: PlanSend, images: File[]) => void;
 };
 
-const inTextField = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+export const inTextField = (el: Element | null) => el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
 
-function Fact({ name, value }: { name: string; value: string | null }) {
+export function Fact({ name, value }: { name: string; value: string | null }) {
   return (
     <div>
       <dt>{name}</dt>
@@ -50,7 +50,7 @@ function Fact({ name, value }: { name: string; value: string | null }) {
   );
 }
 
-function KeyButton({ id, label, k, onClick, disabled, primary }: { id: string; label: string; k: string; onClick: () => void; disabled: boolean; primary?: boolean }) {
+export function KeyButton({ id, label, k, onClick, disabled, primary }: { id: string; label: string; k: string; onClick: () => void; disabled: boolean; primary?: boolean }) {
   return (
     <button type="button" id={id} className={primary ? "primary" : undefined} disabled={disabled} aria-keyshortcuts={k} onClick={onClick}>
       {label} <kbd aria-hidden="true">{k}</kbd>
@@ -58,7 +58,7 @@ function KeyButton({ id, label, k, onClick, disabled, primary }: { id: string; l
   );
 }
 
-function Block({ title, children }: { title: string; children: ReactNode }) {
+export function Block({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
       <h3>{title}</h3>
@@ -68,7 +68,7 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** The note goes to the Card's one live region (the status line), not to a region of its own. */
-function ReplyButtons({ cardId, onNote }: { cardId: string; onNote: (note: string) => void }) {
+export function ReplyButtons({ cardId, onNote }: { cardId: string; onNote: (note: string) => void }) {
   const run = (openWarp: boolean) =>
     window.api.copyReply(cardId, openWarp).then((ok) => onNote(ok ? "Copied" : "Could not copy"), (e) => (console.warn("copy failed", e), onNote("Could not copy")));
   return (

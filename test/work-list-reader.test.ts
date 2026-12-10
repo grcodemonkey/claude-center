@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { listNoLiveSessionCards, listSessions } from "../src/main/session-reader";
-import { listWorkLists, noLiveSessionCards, parseWorkListState, planCardsFor } from "../src/main/work-list-reader";
+import { listWorkLists, noLiveSessionCards, parseWorkListState, planCardsFor, reportCardsFor } from "../src/main/work-list-reader";
 
 const dir = new URL("./fixtures/work-list", import.meta.url).pathname;
 const lists = listWorkLists(dir);
@@ -51,6 +51,15 @@ describe("listWorkLists", () => {
     expect(noLiveSessionCards(lists, new Set([sid])).map((c) => c.taskId)).toEqual(["CLIENTS-201"]);
     expect(noLiveSessionCards(lists, new Set()).map((c) => c.taskId)).toEqual(["CLIENTS-101", "CLIENTS-106", "CLIENTS-201"]);
   });
+  it("a row whose ID cannot name a record file makes no Plan or Report card", () => {
+    const d = mkdtempSync(join(tmpdir(), "wl-unsafe-"));
+    mkdirSync(join(d, "l"));
+    writeFileSync(join(d, "l", "state.md"), "| ID | Phase |\n|---|---|\n| CLIENTS 1 | planned |\n| .hidden | reported |\n");
+    writeFileSync(join(d, "l", "CLIENTS 1-plan.md"), "# CLIENTS 1 — t\n");
+    writeFileSync(join(d, "l", ".hidden-report.md"), "# r\n");
+    const [l] = listWorkLists(d);
+    expect([l.planCards, l.reportCards]).toEqual([[], []]);
+  });
   it("a plan whose title ID is not its row ID makes no Card (the ID names the record file)", () => {
     const d = mkdtempSync(join(tmpdir(), "wl-title-"));
     mkdirSync(join(d, "l"));
@@ -95,5 +104,79 @@ describe("planMarkdownFor", () => {
     expect(planMarkdownFor([c], "plan:nope")).toBeNull();
     writeFileSync(c.planPath, "changed");
     expect(planMarkdownFor([c], c.id)).toBeNull();
+  });
+});
+
+describe("Report cards", () => {
+  const REPORT = `# CLIENTS-301 — Gift wrap option report
+
+- **Task:** [Gift wrap](https://tasks.example.com/t/301)
+- **PR:** [#12](https://git.example.com/acme/shop/pull/12)
+- **Merge state:** merged into \`main\`
+
+## Evidence
+- /tmp/shots/cart-before.png
+- ![after](/tmp/shots/cart-after.jpg)
+
+## Draft comment
+**What changed**
+- Customers can add gift wrap.
+
+## Time entry
+1 hour — Added gift wrap choice
+`;
+  const make = (rows: string, files: Record<string, string>) => {
+    const home = mkdtempSync(join(tmpdir(), "wl-rep-"));
+    mkdirSync(join(home, "l1"));
+    writeFileSync(join(home, "l1", "state.md"), `Session: 11111111-1111-4111-8111-111111111111\n\n| ID | Phase | Task |\n|---|---|---|\n${rows}\n`);
+    for (const [n, body] of Object.entries(files)) writeFileSync(join(home, "l1", n), body);
+    return home;
+  };
+  it("a reported row with its report file is a Report card; the fields are extracted", () => {
+    const home = make("| CLIENTS-301 | reported | Gift wrap |", { "CLIENTS-301-report.md": REPORT });
+    const [l] = listWorkLists(home);
+    expect(l.reportCards).toHaveLength(1);
+    const c = l.reportCards[0];
+    expect(c.id).toMatch(/^report:l1:CLIENTS-301:[0-9a-f]{64}$/);
+    expect(c).toMatchObject({
+      taskId: "CLIENTS-301", title: "CLIENTS-301 — Gift wrap option report", taskUrl: "https://tasks.example.com/t/301",
+      prUrl: "https://git.example.com/acme/shop/pull/12", mergeState: "merged into main",
+      evidence: ["/tmp/shots/cart-before.png", "/tmp/shots/cart-after.jpg"], timeEntry: "1 hour — Added gift wrap choice",
+    });
+    expect(c.markdown).toBe(REPORT);
+    expect(reportCardsFor([l], "11111111-1111-4111-8111-111111111111")).toHaveLength(1);
+    expect(noLiveSessionCards([l], new Set()).map((x) => x.id)).toEqual([c.id]);
+  });
+  it("another phase, or no report file, makes no Card", () => {
+    const home = make("| A-1 | reported(late) | x |\n| A-2 | reported | y |\n| A-3 | done | z |", { "A-1-report.md": "# a", "A-3-report.md": "# c" });
+    expect(listWorkLists(home)[0].reportCards).toEqual([]);
+  });
+  it("a minimal file still makes a Card: row task name for the title, null and empty fields", () => {
+    const home = make("| A-1 | reported | Fix the footer |", { "A-1-report.md": "Done. Nothing else to say.\n" });
+    expect(listWorkLists(home)[0].reportCards[0]).toMatchObject({
+      title: "Fix the footer", taskUrl: null, prUrl: null, mergeState: null, evidence: [], timeEntry: null,
+    });
+  });
+  it("a rewrite is a new Card id; a time entry on the next line is found", () => {
+    const home = make("| A-1 | reported | t |", { "A-1-report.md": "Time entry:\n- 30 min — Fixed footer\n" });
+    const id = () => listWorkLists(home)[0].reportCards[0].id;
+    const before = id();
+    expect(listWorkLists(home)[0].reportCards[0].timeEntry).toBe("30 min — Fixed footer");
+    writeFileSync(join(home, "l1", "A-1-report.md"), "changed");
+    expect(id()).not.toBe(before);
+  });
+  it("listSessions puts Report cards on the linked Session", () => {
+    const home = mkdtempSync(join(tmpdir(), "wl-rep-home-"));
+    mkdirSync(join(home, ".claude", "sessions"), { recursive: true });
+    const wl = join(home, ".claude", "plans", "work-list", "l1");
+    mkdirSync(wl, { recursive: true });
+    writeFileSync(join(wl, "state.md"), "Session: 11111111-1111-4111-8111-111111111111\n\n| ID | Phase | Task |\n|---|---|---|\n| A-1 | reported | t |\n");
+    writeFileSync(join(wl, "A-1-report.md"), "# A-1 — t\n");
+    writeFileSync(
+      join(home, ".claude", "sessions", `${process.pid}.json`),
+      JSON.stringify({ pid: process.pid, sessionId: "11111111-1111-4111-8111-111111111111", cwd: "/tmp/alpha", status: "busy" }),
+    );
+    expect(listSessions(home)[0].reportCards.map((c) => c.taskId)).toEqual(["A-1"]);
+    expect(listNoLiveSessionCards(listSessions(home), home)).toEqual([]);
   });
 });

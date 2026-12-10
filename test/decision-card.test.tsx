@@ -13,6 +13,7 @@ const card = (openQuestions: Q[], status: CardStatus | null = null) => {
     lastMessage: null,
     openDecisions: [],
     planCards: [],
+    reportCards: [],
   } satisfies SessionView;
   return renderToStaticMarkup(<DecisionCard session={session} now={0} onOpenPlan={() => {}} onSend={() => {}} status={status} />);
 };

@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { unsentCardCount } from "../src/main/card-count";
-import { copyLineFor, heldCardIds, planWakeMessage, releaseHeld, replyLine, sendPlanDecision, type WakeItem } from "../src/main/card-sender";
-import { parsePlanCard } from "../src/main/work-list-reader";
+import { copyLineFor, heldCardIds, planWakeMessage, releaseHeld, replyLine, reportReplyLine, sendPlanDecision, sendReportDecision, type WakeItem } from "../src/main/card-sender";
+import { parsePlanCard, parseReportCard } from "../src/main/work-list-reader";
 import type { SessionView } from "../src/main/session-types";
 
 const tmp = (): Promise<string> => mkdtemp(join(tmpdir(), "cc-card-"));
@@ -56,7 +56,7 @@ async function setup(ids: string[] = ["CLIENTS-101"], over: Partial<SessionView>
   const view = {
     pid: 1, sessionId: randomUUID(), cwd: "/work/alpha", kind: "interactive", status: "idle", statusSince: null,
     messagingSocketPath: null, label: "Alpha", planPath: "", gateStop: false, plan: null, lastMessage: null,
-    openDecisions: [], planCards: cards, ...over,
+    openDecisions: [], planCards: cards, reportCards: [], ...over,
   } as SessionView;
   return { root, list, view, dir: join(root, "decisions"), att: join(root, "att"), cards };
 }
@@ -278,7 +278,7 @@ it("an override answer over 64 KB is refused", async () => {
 });
 
 const pc = (taskId: string) => parsePlanCard(Buffer.from(PLAN(taskId)), "list-one", `/x/${taskId}/plan.md`)!;
-const sv = (over: Partial<SessionView>): SessionView => ({ gateStop: false, plan: null, lastMessage: null, planCards: [], ...over }) as SessionView;
+const sv = (over: Partial<SessionView>): SessionView => ({ gateStop: false, plan: null, lastMessage: null, planCards: [], reportCards: [], ...over }) as SessionView;
 
 it("copyLineFor builds the line in main: go for No live Session, the kept reply for unreachable, null for unknown", () => {
   const live = pc("CLIENTS-1");
@@ -298,4 +298,86 @@ it("unsentCardCount: Gate stop without a plan has no Card; sent and held Plan ca
   const views = [sv({ gateStop: true, planCards: [a, b] }), sv({ gateStop: true, plan: gatePlan }), sv({ lastMessage: "hi" })];
   expect(unsentCardCount(views, new Set())).toBe(4); // 2 Plan cards + Gate card + Turn end card
   expect(unsentCardCount(views, new Set([a.id]))).toBe(3);
+});
+
+/** A Session view with one Report card parsed from a real file. */
+async function reportSetup(id = "CLIENTS-301", over: Partial<SessionView> = {}) {
+  const root = await tmp();
+  const list = join(root, "list-one");
+  await mkdir(list);
+  const p = join(list, `${id}-report.md`);
+  await writeFile(p, `# ${id} — Invented report\n\n- PR: https://git.example.com/acme/shop/pull/9\n`);
+  const card = parseReportCard(await readFile(p), "list-one", p, id, "Invented");
+  const view = sv({ sessionId: randomUUID(), status: "idle", messagingSocketPath: null, reportCards: [card], ...over });
+  return { root, list, p, card, view, dir: join(root, "decisions") };
+}
+
+it("Report card Wake lines: post, post with edits, fix PR; the record carries decision, path, hash, text", async () => {
+  expect(reportReplyLine("A-1", "post", null)).toBe("post A-1");
+  expect(reportReplyLine("A-1", "post", "shorter")).toBe("post A-1: shorter");
+  expect(reportReplyLine("A-1", "fix", "rebase")).toBe("fix PR A-1: rebase");
+  const s = await reportSetup();
+  const sock = join(s.root, "s.sock");
+  const { lines } = await listening(sock);
+  const v = { ...s.view, messagingSocketPath: sock };
+  const res = await sendReportDecision({ sessionId: v.sessionId, cardId: s.card.id, action: "post", text: "Say less." }, [v], s.dir);
+  expect(res.status).toBe("sent");
+  const path = (res as { recordPaths: string[] }).recordPaths[0];
+  expect(path).toMatch(/wl-list-one-CLIENTS-301-\d+\.json$/);
+  expect(JSON.parse(await readFile(path, "utf8"))).toMatchObject({
+    kind: "work-list", sessionId: v.sessionId, list: s.list, id: "CLIENTS-301", cardPath: s.p, cardSha256: s.card.sha256,
+    decision: "post", model: null, route: null, answers: [], text: "Say less.", images: [],
+  });
+  expect(JSON.parse(await lines).message.content).toBe(`post CLIENTS-301: Say less. — Claude Center: Decision record ${path}.`);
+  await rm(s.root, { recursive: true });
+});
+
+it("Report card: plain post has no text; fix needs text; unreachable gives the Copy line", async () => {
+  const s = await reportSetup();
+  const base = { sessionId: s.view.sessionId, cardId: s.card.id };
+  const post = await sendReportDecision({ ...base, action: "post" }, [s.view], s.dir);
+  expect(post).toMatchObject({ status: "unreachable", replyText: "post CLIENTS-301" });
+  expect(JSON.parse(await readFile((post as { recordPaths: string[] }).recordPaths[0], "utf8"))).toMatchObject({ decision: "post", text: null });
+  await expect(sendReportDecision({ ...base, action: "fix" }, [s.view], s.dir)).rejects.toThrow(/fix needs text/);
+  await expect(sendReportDecision({ ...base, action: "fix", text: "  " }, [s.view], s.dir)).rejects.toThrow(/fix needs text/);
+  const fix = await sendReportDecision({ ...base, action: "fix", text: "Rebase it." }, [s.view], s.dir);
+  expect((fix as { replyText: string }).replyText).toBe("fix PR CLIENTS-301: Rebase it.");
+  expect(JSON.parse(await readFile((fix as { recordPaths: string[] }).recordPaths[0], "utf8"))).toMatchObject({ decision: "fix", text: "Rebase it." });
+  await rm(s.root, { recursive: true });
+});
+
+it("Report card: 64 KB cap, stale file, unknown Card, bad action", async () => {
+  const s = await reportSetup();
+  const base = { sessionId: s.view.sessionId, cardId: s.card.id };
+  await expect(sendReportDecision({ ...base, action: "post", text: "x".repeat(65537) }, [s.view], s.dir)).rejects.toThrow(/64 KB/);
+  await expect(sendReportDecision({ ...base, action: "fix", text: "x".repeat(65537) }, [s.view], s.dir)).rejects.toThrow(/64 KB/);
+  await expect(sendReportDecision({ ...base, action: "go" as "post" }, [s.view], s.dir)).rejects.toThrow(/bad action/);
+  expect((await sendReportDecision({ ...base, action: "post", cardId: "report:nope" }, [s.view], s.dir)).status).toBe("stale");
+  await writeFile(s.p, "changed");
+  expect((await sendReportDecision({ ...base, action: "post" }, [s.view], s.dir)).status).toBe("stale");
+  await expect(readdir(s.dir)).rejects.toThrow(); // nothing written
+  await rm(s.root, { recursive: true });
+});
+
+it("Report card: a busy Session holds the line; a second Decision on the held Card is in-flight", async () => {
+  const s = await reportSetup();
+  const busy = { ...s.view, status: "busy" };
+  const req = { sessionId: busy.sessionId, cardId: s.card.id, action: "post" as const };
+  expect((await sendReportDecision(req, [busy], s.dir)).status).toBe("held");
+  expect(heldCardIds()).toContain(s.card.id);
+  expect((await sendReportDecision({ ...req, action: "fix", text: "no" }, [busy], s.dir)).status).toBe("in-flight");
+  releaseHeld([{ ...busy, reportCards: [] }]); // Card gone: dropped
+  expect(heldCardIds()).not.toContain(s.card.id);
+  await rm(s.root, { recursive: true });
+});
+
+it("copyLineFor and the badge count handle Report cards", async () => {
+  const s = await reportSetup("CLIENTS-7");
+  const other = (await reportSetup("CLIENTS-8")).card;
+  expect(copyLineFor(other.id, [s.view], [other], new Map())).toBe("post CLIENTS-8");
+  expect(copyLineFor(s.card.id, [s.view], [other], new Map([[s.card.id, "post CLIENTS-7: x"]]))).toBe("post CLIENTS-7: x");
+  expect(copyLineFor(s.card.id, [s.view], [other], new Map())).toBeNull();
+  expect(unsentCardCount([s.view], new Set())).toBe(1);
+  expect(unsentCardCount([s.view], new Set([s.card.id]))).toBe(0);
+  await rm(s.root, { recursive: true });
 });

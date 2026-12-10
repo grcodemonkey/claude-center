@@ -7,5 +7,15 @@ export default defineConfig({
   preload: {
     build: { rollupOptions: { output: { format: "cjs", entryFileNames: "[name].js" } } },
   },
-  renderer: { plugins: [react()] },
+  renderer: {
+    plugins: [
+      react(),
+      // Dev only: Vite injects CSS as inline <style> tags, which the strict CSP blocks. The build uses a CSS file.
+      {
+        name: "dev-inline-styles",
+        apply: "serve",
+        transformIndexHtml: (html) => html.replace("default-src 'self'\"", "default-src 'self'; style-src 'self' 'unsafe-inline'\""),
+      },
+    ],
+  },
 });

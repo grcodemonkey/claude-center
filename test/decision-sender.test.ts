@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, lutimes, mkdtemp, readdir, readFile, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -355,6 +355,9 @@ it("writes each image as a 0600 file in a 0700 attachments dir, and the record l
   }
   expect((await readdir(att)).every((n) => !n.endsWith(".tmp"))).toBe(true);
   expect(await readdir(dir)).toEqual([expect.stringMatching(/\.json$/)]); // no image in decisions/
+  await chmod(att, 0o755); // a folder that exists is tightened again
+  await sendDecision(await input({ decision: "ask", text: "again", images: [PNG()] } as Partial<DecisionInput>), dir, att);
+  expect((await stat(att)).mode & 0o777).toBe(0o700);
 });
 
 it("refuses 6 images, an image over 5 MB, bytes that do not match the type, a GIF, and images on a go; nothing is written", async () => {
@@ -432,6 +435,12 @@ it("askSession: saves the images and names them in the Wake message; refusals wr
   const busy = await turnView({ lastMessage: null });
   expect(await askSession({ sessionId: busy.sessionId, text: "x", images: [PNG()] }, [busy], att2)).toEqual({ status: "not-waiting" });
   await expect(readdir(att2)).rejects.toThrow(); // never made
+
+  // An unreachable socket after the write: the Attachments are deleted, so a retry leaves no orphans.
+  const att3 = join(await tmp(), "attachments");
+  const stale = await turnView({ messagingSocketPath: await staleSocket(await tmp()) });
+  expect(await askSession({ sessionId: stale.sessionId, text: "x", images: [PNG(), JPEG()] }, [stale], att3)).toEqual({ status: "unreachable" });
+  expect(await readdir(att3)).toEqual([]);
 });
 
 it("prunes only Attachments older than 7 days, and a missing dir is no error", async () => {
@@ -443,7 +452,15 @@ it("prunes only Attachments older than 7 days, and a missing dir is no error", a
     const t = new Date(now - age);
     await utimes(join(att, name), t, t);
   }
+  // An old link to a new file: the link goes, its target stays.
+  const target = join(await tmp(), "keep.png");
+  await writeFile(target, "x");
+  await symlink(target, join(att, "link.png"));
+  const old = new Date(now - 8 * day);
+  await utimes(target, new Date(now), new Date(now));
+  await lutimes(join(att, "link.png"), old, old);
   await pruneAttachments(att, 7 * day, now);
   expect((await readdir(att)).sort()).toEqual(["edge.png", "new.jpg"]);
+  expect(await readFile(target, "utf8")).toBe("x");
   await expect(pruneAttachments(join(att, "missing"))).resolves.toBeUndefined();
 });

@@ -1,6 +1,6 @@
 import { createConnection } from "node:net";
 import { statSync } from "node:fs";
-import { mkdir, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { SessionView } from "./session-types";
@@ -68,6 +68,7 @@ export function validateImages(images: unknown): ImageInput[] {
 async function writeAttachments(dir: string, sessionId: string, images: ImageInput[]): Promise<string[]> {
   if (images.length === 0) return [];
   await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700); // mkdir does not change the mode of a folder that exists
   const at = Date.now();
   return Promise.all(
     images.map(async ({ type, bytes }, n) => {
@@ -91,7 +92,7 @@ export async function pruneAttachments(dir: string = defaultAttachmentsDir(), ma
   for (const name of names) {
     const p = join(dir, name);
     try {
-      if (now - (await stat(p)).mtimeMs > maxAgeMs) await unlink(p);
+      if (now - (await lstat(p)).mtimeMs > maxAgeMs) await unlink(p); // lstat: a link is pruned, never followed
     } catch (e) {
       console.warn("prune attachment failed", p, e);
     }
@@ -257,7 +258,10 @@ export async function askSession(req: TurnAsk, views: SessionView[], attachments
     if (view.messagingSocketPath === null) return { status: "unreachable" };
     validateSocket(view.messagingSocketPath);
     const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
-    return { status: await sendWake(view.messagingSocketPath, turnWakeMessage(req.text, paths)) };
+    const status = await sendWake(view.messagingSocketPath, turnWakeMessage(req.text, paths));
+    // No record points at them, so a retry would leave them as orphans.
+    if (status === "unreachable") await Promise.all(paths.map((p) => unlink(p).catch((e) => console.warn("delete attachment failed", p, e))));
+    return { status };
   } finally {
     inFlight.delete(view.sessionId);
   }

@@ -81,8 +81,9 @@ const IMAGE_TYPES = ["image/png", "image/jpeg"];
 const MAX_IMAGES = 5;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
-/** The files of a paste; none for a text paste. */
-export const pastedFiles = (data: Pick<DataTransfer, "files"> | null): File[] => Array.from(data?.files ?? []);
+/** The files of a paste. None when the paste has text: the normal text paste wins, and the files are ignored. */
+export const pastedFiles = (data: Pick<DataTransfer, "files" | "types"> | null): File[] =>
+  !data || Array.from(data.types ?? []).includes("text/plain") ? [] : Array.from(data.files ?? []);
 
 /** Add pasted files to the box. Other types, files over 5 MB, and a 6th image are refused with a reason. */
 export function addImages(current: File[], files: File[]): { images: File[]; refused: string | null } {

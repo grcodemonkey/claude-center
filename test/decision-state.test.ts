@@ -94,8 +94,12 @@ describe("pasted images", () => {
   });
 
   it("takes no files from a text paste, so the paste is not blocked", () => {
+    const png = new File(["x"], "a.png", { type: "image/png" });
+    const files = [png] as unknown as FileList;
     expect(pastedFiles(null)).toEqual([]);
-    expect(pastedFiles({ files: [] as unknown as FileList })).toEqual([]);
+    expect(pastedFiles({ files: [] as unknown as FileList, types: ["text/plain"] })).toEqual([]);
+    expect(pastedFiles({ files, types: ["Files", "text/plain"] })).toEqual([]); // text wins, files ignored
+    expect(pastedFiles({ files, types: ["Files"] })).toEqual([png]);
   });
 
   it("reads the bytes at send time; the request of a go has no images", async () => {

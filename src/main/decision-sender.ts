@@ -90,6 +90,6 @@ export async function sendDecision(
     at: new Date().toISOString(),
   });
   // "sent" means flushed to the socket, not read by Claude.
-  const status = await sendWake(socketPath, wakeMessage(input.decision, recordPath, input.planPath));
+  const status = await sendWake(input.socketPath, wakeMessage(input.decision, recordPath, input.planPath));
   return { status, recordPath };
 }

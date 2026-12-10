@@ -11,7 +11,7 @@ import type { Session } from "../../src/main/session-types";
 const run = promisify(execFile);
 const home = homedir();
 let cwd = "";
-let pid: number | null = null;
+let shortId: string | null = null;
 
 async function findSession(sessionId: string): Promise<Session | null> {
   const dir = join(home, ".claude", "sessions");
@@ -38,14 +38,8 @@ async function waitFor<T>(what: string, ms: number, probe: () => Promise<T | nul
 }
 
 afterAll(async () => {
-  if (pid) {
-    console.log(`stopping throwaway Session pid ${pid}`);
-    try {
-      process.kill(pid);
-    } catch {
-      /* already gone */
-    }
-  }
+  // process.kill is not enough: the daemon revives a killed --bg Session. claude stop ends it for good.
+  if (shortId) await run("claude", ["stop", shortId]).catch(() => undefined);
   if (cwd && !process.env.CC_LIVE_CWD) await rm(cwd, { recursive: true, force: true }); // the transcript stays: Claude Code owns it
 });
 
@@ -58,10 +52,9 @@ it("wake-message-reaches-session", async () => {
   // stdout is "backgrounded · <8 hex chars>": a short id, the start of the full session id.
   const id = stdout.match(/backgrounded\s\S+\s([0-9a-f]{8})\b/i)?.[1];
   if (!id) throw new Error(`no session id in claude --bg stdout:\n${stdout}`);
+  shortId = id;
 
-  const first = await waitFor(`a registry file for ${id}`, 30_000, () => findSession(id));
-  pid = first.pid;
-  console.log(`throwaway Session pid ${pid}`);
+  await waitFor(`a registry file for ${id}`, 30_000, () => findSession(id));
   const idle = await waitFor("status idle", 60_000, async () => {
     const s = await findSession(id);
     return s?.status === "idle" ? s : null;

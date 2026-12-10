@@ -2,12 +2,15 @@ import { existsSync, readdirSync, readFileSync, statSync, watch } from "node:fs"
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
+import type { DecisionRecord } from "./decision-sender";
 import type { Session, SessionView } from "./session-types";
 
 export type { Session, SessionView };
 
 export type GatePlanFile = ParsedGatePlan & { path: string; mtimeMs: number };
-export type DecisionRecord = { decision?: string; sessionId?: string; planPath?: string; planSha256?: string };
+// Gate rules this reader does not copy: permission_mode "plan" (the registry has no mode), a sidechain last
+// record (the gate allows it; we only count non-sidechain turns), and the transcript slug for non-BMP or very
+// long paths (the slug rule is inferred; a wrong path reads as "unreadable", which is not a stop).
 // Copies of the regexes in ~/.claude/hooks/plan-gate.mjs. Keep them in step with the gate.
 const APPROVAL = /\b(go|go ahead|approve[d]?|proceed|ship it|lgtm|do it)\b/i;
 const SKIP = /\b(skip plan|no plan|just do it)\b/i;
@@ -15,10 +18,10 @@ const SKIP = /\b(skip plan|no plan|just do it)\b/i;
 /** Parse one registry file. An unknown shape returns null (hidden and logged by the caller). */
 export function parseSession(raw: unknown): Session | null {
   const r = raw as Record<string, unknown> | null;
-  if (!r || typeof r.pid !== "number" || typeof r.sessionId !== "string" || typeof r.cwd !== "string") return null;
+  if (!r || !Number.isInteger(r.pid) || (r.pid as number) <= 0 || typeof r.sessionId !== "string" || typeof r.cwd !== "string" || !r.cwd) return null;
   if (typeof r.status !== "string") return null;
   return {
-    pid: r.pid,
+    pid: r.pid as number,
     sessionId: r.sessionId,
     cwd: r.cwd,
     name: typeof r.name === "string" && r.name ? r.name : null,
@@ -48,12 +51,20 @@ export function transcriptPath(cwd: string, sessionId: string, home: string): st
 }
 
 /** Typed human turns, as the gate counts them. null = unreadable transcript (the gate allows then). */
-export function readTranscriptApproval(path: string): { humanTurns: number; lastApprovalMs: number | null } | null {
+type Approval = { humanTurns: number; lastApprovalMs: number | null };
+const approvalCache = new Map<string, { mtimeMs: number; size: number; result: Approval }>();
+
+// Cached per path; the file is reread only when its mtime or size changes.
+export function readTranscriptApproval(path: string): Approval | null {
   let text: string;
+  let st;
   try {
-    // shortcut: reads the whole transcript; upgrade to a tail read if large files slow the 5 s poll
+    st = statSync(path);
+    const hit = approvalCache.get(path);
+    if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.result;
     text = readFileSync(path, "utf8");
   } catch {
+    approvalCache.delete(path);
     return null;
   }
   let humanTurns = 0;
@@ -78,7 +89,9 @@ export function readTranscriptApproval(path: string): { humanTurns: number; last
     humanTurns++;
     if (SKIP.test(t) || APPROVAL.test(t)) lastApprovalMs = Math.max(lastApprovalMs ?? 0, Date.parse(rec.timestamp) || 0);
   }
-  return { humanTurns, lastApprovalMs };
+  const result = { humanTurns, lastApprovalMs };
+  approvalCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
+  return result;
 }
 
 /** A Session is a Gate stop when it is idle, has typed human turns, and its plan has no approval newer than the plan. */
@@ -95,10 +108,12 @@ export function isGateStop(
   );
 }
 
-function readJsonFiles(dir: string): unknown[] {
+const warned = new Set<string>(); // warn once per file name + mtime, not on every poll
+
+function readJsonFiles(dir: string, prefix = ""): unknown[] {
   let names: string[];
   try {
-    names = readdirSync(dir).filter((n) => n.endsWith(".json")); // never the *.key files
+    names = readdirSync(dir).filter((n) => n.endsWith(".json") && n.startsWith(prefix)); // never the *.key files
   } catch {
     return [];
   }
@@ -107,7 +122,16 @@ function readJsonFiles(dir: string): unknown[] {
     try {
       out.push(JSON.parse(readFileSync(join(dir, n), "utf8")));
     } catch {
-      console.warn(`session-reader: skipped bad file ${n}`);
+      let key = n;
+      try {
+        key += statSync(join(dir, n)).mtimeMs;
+      } catch {
+        // file vanished: warn once under the bare name
+      }
+      if (!warned.has(key)) {
+        warned.add(key);
+        console.warn(`session-reader: skipped bad file ${n}`);
+      }
     }
   }
   return out;
@@ -115,26 +139,25 @@ function readJsonFiles(dir: string): unknown[] {
 
 function readPlan(path: string): GatePlanFile | null {
   try {
+    const mtimeMs = statSync(path).mtimeMs; // stat first: a write between the two reads then looks newer, never older
     const bytes = readFileSync(path); // one read: the hash and the parse use the same bytes
-    return { ...parseGatePlan(bytes), path, mtimeMs: statSync(path).mtimeMs };
+    return { ...parseGatePlan(bytes), path, mtimeMs };
   } catch {
     return null;
   }
 }
 
 export function listSessions(home = homedir()): SessionView[] {
-  const records = readJsonFiles(join(home, ".claude-center", "decisions")) as DecisionRecord[];
   const views: SessionView[] = [];
   for (const raw of readJsonFiles(join(home, ".claude", "sessions"))) {
     const s = parseSession(raw);
-    if (!s) {
-      console.warn("session-reader: hid a registry entry with an unknown shape");
-      continue;
-    }
+    if (!s) continue; // unknown shape: hidden (readJsonFiles already warns about unparsable files)
     if (!isAlive(s.pid)) continue;
     const planPath = gatePlanPath(s.cwd, home);
     let gateStop = false;
     if (s.status === "idle" && existsSync(planPath)) {
+      // Decision record files are named <sessionId>-<ms>.json (decision-sender.ts)
+      const records = readJsonFiles(join(home, ".claude-center", "decisions"), `${s.sessionId}-`) as DecisionRecord[];
       gateStop = isGateStop(s, readPlan(planPath), readTranscriptApproval(transcriptPath(s.cwd, s.sessionId, home)), records);
     }
     const { name, ...rest } = s;
@@ -164,11 +187,14 @@ export function watchSessions(onChange: (list: SessionView[]) => void, home = ho
     join(home, ".claude-center", "decisions"),
   ].flatMap((dir) => {
     try {
-      return [watch(dir, debounced)];
+      const w = watch(dir, debounced);
+      w.on("error", () => w.close()); // the poll covers a dead watcher
+      return [w];
     } catch {
-      return []; // a missing directory is skipped; the poll still runs
+      return []; // a missing directory is not watched, even if it appears later; the poll covers it
     }
   });
+  // Transcripts are never watched (too many, too noisy); the 5 s poll picks up a typed go.
   const poll = setInterval(emit, 5000);
   emit();
   return () => {

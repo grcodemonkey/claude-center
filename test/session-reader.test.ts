@@ -53,7 +53,7 @@ function view(o: Opts = {}) {
     put(transcriptPath(cwd, SID, home), ["{partial", ...lines].join("\n"));
   }
   (o.records ?? []).forEach((r, i) =>
-    put(join(home, ".claude-center", "decisions", `r${i}.json`), JSON.stringify({ decision: "go", sessionId: SID, planPath, planSha256: hash, ...r })),
+    put(join(home, ".claude-center", "decisions", `${SID}-r${i}.json`), JSON.stringify({ decision: "go", sessionId: SID, planPath, planSha256: hash, ...r })),
   );
   return listSessions(home);
 }

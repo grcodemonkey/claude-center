@@ -76,6 +76,10 @@ describe("listSessions", () => {
     expect(v.gateStop).toBe(false);
     expect(v.lastMessage).toBe("an answer");
   });
+  it("a typed turn at the plan mtime is not a stop (the gate uses >=)", () =>
+    expect(stop({ turns: [{ text: "hmm", at: "2026-01-01T00:00:00Z" }] })).toBe(false));
+  it("a typed turn with empty text does not count", () =>
+    expect(stop({ turns: [{ text: "hello" }, { text: "  ", at: AFTER }] })).toBe(true));
   it("a peer turn after the plan keeps it a Gate stop (modify rewrite)", () =>
     expect(stop({ turns: [{ text: "hi" }, { text: "change it", at: AFTER, origin: "peer" }] })).toBe(true));
   it("the app is stricter than the gate: a typed turn newer than the plan clears it, whatever the words", () =>

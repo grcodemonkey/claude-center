@@ -52,19 +52,19 @@ export function transcriptPath(cwd: string, sessionId: string, home: string): st
 
 /** Time of the last typed human turn, in ms; null = no typed turn. The outer null = unreadable transcript. */
 type LastHuman = { lastHumanMs: number | null };
-const approvalCache = new Map<string, { mtimeMs: number; size: number; result: LastHuman }>();
+const lastHumanCache = new Map<string, { mtimeMs: number; size: number; result: LastHuman }>();
 
 // Cached per path; the file is reread only when its mtime or size changes.
-export function readTranscriptApproval(path: string): LastHuman | null {
+export function readLastHumanTurn(path: string): LastHuman | null {
   let text: string;
   let st;
   try {
     st = statSync(path);
-    const hit = approvalCache.get(path);
+    const hit = lastHumanCache.get(path);
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.result;
     text = readFileSync(path, "utf8");
   } catch {
-    approvalCache.delete(path);
+    lastHumanCache.delete(path);
     return null;
   }
   let lastHumanMs: number | null = null;
@@ -88,7 +88,7 @@ export function readTranscriptApproval(path: string): LastHuman | null {
     lastHumanMs = Math.max(lastHumanMs ?? 0, Date.parse(rec.timestamp) || 0);
   }
   const result = { lastHumanMs };
-  approvalCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
+  lastHumanCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
   return result;
 }
 
@@ -99,7 +99,7 @@ const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: s
 /**
  * Text of the last non-sidechain assistant record with text blocks after the last typed human turn; null if none or
  * unreadable. Over 16 KB, the end is kept (a reply ends with its question).
- * Reads only the file tail, cached by mtime + size like readTranscriptApproval.
+ * Reads only the file tail, cached by mtime + size like readLastHumanTurn.
  * shortcut: a final message line longer than 256 KB reads as null; read a bigger tail if that shows up.
  */
 function keepEnd(t: string): string {
@@ -214,7 +214,7 @@ export function listSessions(home = homedir()): SessionView[] {
       // Decision record files are named <sessionId>-<ms>.json (decision-sender.ts)
       const records = readJsonFiles(join(home, ".claude-center", "decisions"), `${s.sessionId}-`) as DecisionRecord[];
       plan = readPlan(planPath);
-      gateStop = isGateStop(s, plan, readTranscriptApproval(transcriptPath(s.cwd, s.sessionId, home)), records);
+      gateStop = isGateStop(s, plan, readLastHumanTurn(transcriptPath(s.cwd, s.sessionId, home)), records);
     }
     const { name, ...rest } = s;
     const lastMessage = s.status === "idle" && !gateStop ? readLastAssistantText(transcriptPath(s.cwd, s.sessionId, home)) : null;

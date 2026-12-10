@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { sendDecision, type DecisionInput } from "./decision-sender";
+import { listSessions, watchSessions } from "./session-reader";
 
 export const mainWindowOptions = {
   title: "Claude Center",
@@ -20,6 +21,8 @@ function createWindow(): void {
   else win.loadFile(join(__dirname, "../renderer/index.html"));
 }
 
+let stopWatching: (() => void) | undefined;
+
 app.whenReady().then(() => {
   ipcMain.handle("decision:send", (_e, input: DecisionInput) => sendDecision(input));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
@@ -28,6 +31,8 @@ app.whenReady().then(() => {
     const err = await shell.openPath("/Applications/Warp.app"); // returns an error string, never throws
     if (err) throw new Error(err);
   });
+  ipcMain.handle("sessions:list", () => listSessions());
+  stopWatching = watchSessions((list) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list)));
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
@@ -37,3 +42,5 @@ app.whenReady().then(() => {
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+app.on("before-quit", () => stopWatching?.());

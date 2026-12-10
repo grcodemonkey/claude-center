@@ -90,7 +90,7 @@ export function readWorkList(dir: string, list: string): WorkList | null {
     if (!name) continue;
     try {
       const card = parsePlanCard(readFileSync(join(dir, name)), list, join(dir, name));
-      if (card) planCards.push(card);
+      if (card && card.taskId === row.id) planCards.push(card); // the title ID must be the row ID: it names the record file
     } catch {
       // plan vanished between readdir and read: no Card this time
     }

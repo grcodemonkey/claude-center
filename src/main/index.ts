@@ -36,7 +36,7 @@ app.whenReady().then(() => {
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), "build", "icon.png")); // packaged: electron-builder sets the icon
   void pruneAttachments(); // deletes Attachments older than 7 days; never throws
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
-  ipcMain.handle("card:send-plan", (_e, req: PlanDecisionRequest) => sendPlanDecision(req, listSessions()));
+  ipcMain.handle("card:send-plan", (_e, req: PlanDecisionRequest) => sendPlanDecision(req, listSessions(), undefined, undefined, () => listSessions()));
   ipcMain.handle("card:held", () => heldCardIds());
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.

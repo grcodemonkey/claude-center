@@ -51,6 +51,13 @@ describe("listWorkLists", () => {
     expect(noLiveSessionCards(lists, new Set([sid])).map((c) => c.taskId)).toEqual(["CLIENTS-201"]);
     expect(noLiveSessionCards(lists, new Set()).map((c) => c.taskId)).toEqual(["CLIENTS-101", "CLIENTS-106", "CLIENTS-201"]);
   });
+  it("a plan whose title ID is not its row ID makes no Card (the ID names the record file)", () => {
+    const d = mkdtempSync(join(tmpdir(), "wl-title-"));
+    mkdirSync(join(d, "l"));
+    writeFileSync(join(d, "l", "state.md"), "| ID | Phase |\n|---|---|\n| CLIENTS-1 | planned |\n");
+    writeFileSync(join(d, "l", "CLIENTS-1-plan.md"), "# ../../escape — t\n");
+    expect(listWorkLists(d)[0].planCards).toEqual([]);
+  });
   it("a plan rewrite changes the Card id", () => {
     const home = mkdtempSync(join(tmpdir(), "wl-"));
     const wl = join(home, "l1");

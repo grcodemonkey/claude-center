@@ -68,10 +68,20 @@ export function planWakeMessage(items: WakeItem[], recordPaths: string[], images
   return `${replyLine(items)} — Claude Center: Decision record${many ? "s" : ""} ${recordPaths.join(", ")}.${lines}${img}`;
 }
 
-const sha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+/** Hash of the file now; null when it is gone or unreadable (the Card is then stale). */
+const sha = (path: string): string | null => {
+  try {
+    return createHash("sha256").update(readFileSync(path)).digest("hex");
+  } catch {
+    return null;
+  }
+};
 const ready = (status: string): boolean => status === "idle" || status === "shell"; // anything else, even unknown, is busy
+const SAFE_ID = /^[\w#-][\w.#-]*$/; // a task ID names the record file: no "/", no leading "."
+const MAX_TEXT = 65536;
 
 async function writeWorkListRecord(dir: string, r: WorkListRecord): Promise<string> {
+  if (!SAFE_ID.test(r.id) || r.id.includes("..")) throw new Error(`unsafe task ID ${JSON.stringify(r.id)}`);
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const path = join(dir, `wl-${basename(r.list)}-${r.id}-${Date.now()}.json`);
   await writeFile(`${path}.tmp`, JSON.stringify(r, null, 2), { mode: 0o600 });
@@ -95,16 +105,24 @@ async function deliver(view: SessionView, text: string): Promise<"sent" | "unrea
   return sendWake(view.messagingSocketPath, text);
 }
 
-/** Call with each new set of Session views: drop held messages whose Card is gone, send those whose Session left busy. */
+/**
+ * Call with each new set of Session views: drop held messages whose Card is gone, send those whose Session left busy.
+ * At most one message per Session per call, in hold order (Map order), under the Session's in-flight guard; the next
+ * one goes on a later call, after the Session has taken the first.
+ * shortcut: a release send that fails only logs (the record stays, the skill finds it); surface it in the UI if seen.
+ */
 export function releaseHeld(views: SessionView[]): void {
   for (const [key, h] of held) {
     const view = views.find((v) => v.sessionId === h.sessionId);
     const live = new Set(view?.planCards.map((c) => c.id));
     if (!view || !h.cardIds.every((id) => live.has(id))) {
       held.delete(key); // the record stays; the skill finds it at its next step
-    } else if (ready(view.status)) {
+    } else if (ready(view.status) && !inFlight.has(view.sessionId)) {
       held.delete(key);
-      void deliver(view, h.text).then((s) => s === "unreachable" && console.warn("held Wake message not delivered", h.cardIds));
+      inFlight.add(view.sessionId);
+      void deliver(view, h.text)
+        .then((s) => s === "unreachable" && console.warn("held Wake message not delivered", h.cardIds))
+        .finally(() => inFlight.delete(view.sessionId));
     }
   }
 }
@@ -114,6 +132,8 @@ export async function sendPlanDecision(
   views: SessionView[],
   dir: string = defaultDecisionsDir(),
   attachmentsDir: string = defaultAttachmentsDir(),
+  /** Fresh Session views after the writes: the status can change while they run. */
+  fresh: () => SessionView[] = () => views,
 ): Promise<PlanSendResult> {
   // Trust boundary: shape checks first, nothing written until all pass.
   if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
@@ -125,7 +145,7 @@ export async function sendPlanDecision(
   if (req.model !== undefined && (req.action !== "go" || !MODELS.includes(req.model))) throw new Error("model must be sonnet, opus, or fable, with go");
   const text = req.text ?? null;
   if (req.action === "revise") {
-    if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 65536) throw new Error("revise needs text of at most 64 KB");
+    if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > MAX_TEXT) throw new Error("revise needs text of at most 64 KB");
   } else if (text !== null) throw new Error("only revise has text");
   const images = validateImages(req.images);
   if (images.length > 0 && req.action !== "revise") throw new Error("only revise has images");
@@ -133,6 +153,7 @@ export async function sendPlanDecision(
   if (!Array.isArray(overrides) || !overrides.every((o) => [o?.cardId, o?.question, o?.answer].every((x) => typeof x === "string"))) {
     throw new Error("overrides must be {cardId, question, answer} strings");
   }
+  if (overrides.some((o) => Buffer.byteLength(o.answer) > MAX_TEXT)) throw new Error("an override answer is over 64 KB");
 
   // Stale or unknown Card: refused, nothing written. The file is hashed again, not only compared by id.
   const view = views.find((v) => v.sessionId === req.sessionId);
@@ -156,7 +177,8 @@ export async function sendPlanDecision(
     answers: answersOf(c),
   }));
 
-  if (inFlight.has(view.sessionId)) return { status: "in-flight" };
+  // A Card whose earlier Decision still waits to be sent takes no second one (go then skip would both arrive).
+  if (inFlight.has(view.sessionId) || req.cardIds.some((id) => heldCardIds().includes(id))) return { status: "in-flight" };
   inFlight.add(view.sessionId);
   try {
     const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
@@ -170,7 +192,10 @@ export async function sendPlanDecision(
       }));
     }
     const message = planWakeMessage(items, recordPaths, paths);
-    if (!ready(view.status)) {
+    // Status now, not at the start: a Session that went idle during the writes may emit no new views to release a hold.
+    // No await between this read and held.set, so releaseHeld cannot run in between.
+    const statusNow = fresh().find((v) => v.sessionId === view.sessionId)?.status ?? view.status;
+    if (!ready(statusNow)) {
       held.set(randomUUID(), { sessionId: view.sessionId, cardIds: req.cardIds, text: message });
       return { status: "held", recordPaths };
     }

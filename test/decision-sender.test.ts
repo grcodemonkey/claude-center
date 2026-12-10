@@ -3,15 +3,34 @@ import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { spawn } from "node:child_process";
+import { mkdir } from "node:fs/promises";
+import { beforeAll, expect, it } from "vitest";
 import { sendDecision, wakeMessage, type DecisionInput } from "../src/main/decision-sender";
+
+let home = "";
+beforeAll(async () => {
+  home = await mkdtemp(join(tmpdir(), "cc-home-"));
+  process.env.HOME = home; // os.homedir() reads HOME on macOS
+  await mkdir(join(home, ".claude", "plans"), { recursive: true });
+});
+
+// A real, owned socket file nobody listens on: a child listens, then dies without unlinking it.
+async function staleSocket(dir: string): Promise<string> {
+  const path = join(dir, "stale.sock");
+  const child = spawn(process.execPath, ["-e", `require("net").createServer().listen(${JSON.stringify(path)},()=>console.log("up"))`]);
+  await new Promise((r) => child.stdout.once("data", r));
+  child.kill("SIGKILL");
+  await new Promise((r) => child.once("exit", r));
+  return path;
+}
 
 const tmp = (): Promise<string> => mkdtemp(join(tmpdir(), "cc-test-"));
 const sha = (s: string): string => createHash("sha256").update(s).digest("hex");
 
 async function input(over: Partial<DecisionInput> = {}): Promise<DecisionInput> {
   const dir = await tmp();
-  const planPath = join(dir, "plan.md");
+  const planPath = join(home, ".claude", "plans", `plan-${randomUUID()}.md`);
   await writeFile(planPath, "plan v1");
   return {
     sessionId: randomUUID(),
@@ -20,7 +39,7 @@ async function input(over: Partial<DecisionInput> = {}): Promise<DecisionInput> 
     decision: "go",
     overrides: [],
     text: null,
-    socketPath: join(dir, "none.sock"),
+    socketPath: await staleSocket(dir),
     ...over,
   };
 }
@@ -116,4 +135,22 @@ it("writes ask and modify records, and drops extra renderer keys", async () => {
       ["at", "decision", "overrides", "planPath", "planSha256", "sessionId", "text"],
     );
   }
+});
+
+it("rejects unsafe planPath, socketPath, text, and overrides before any write", async () => {
+  const dir = await tmp();
+  const file = join(dir, "regular");
+  await writeFile(file, "x");
+  const bad: Partial<DecisionInput>[] = [
+    { planPath: join(dir, "outside.md") },
+    { planPath: join(home, ".claude", "plans", "..", "x.md") },
+    { planPath: join(home, ".claude", "plans", "x.txt") },
+    { socketPath: file },
+    { socketPath: "relative.sock" },
+    { decision: "ask", text: "a".repeat(65537) },
+    { overrides: [{ question: "q" } as never] },
+    { overrides: "nope" as never },
+  ];
+  for (const b of bad) await expect(sendDecision(await input(b), dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual(["regular"]);
 });

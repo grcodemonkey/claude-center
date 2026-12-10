@@ -1,7 +1,8 @@
 import { createConnection } from "node:net";
+import { statSync } from "node:fs";
 import { mkdir, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 
 export type DecisionKind = "go" | "ask" | "modify";
 
@@ -36,6 +37,22 @@ function validate(r: Omit<DecisionRecord, "at">): void {
   if (!["go", "ask", "modify"].includes(r.decision)) throw new Error("bad decision");
   if (!SHA256_HEX.test(r.planSha256)) throw new Error("planSha256 must be 64 hex characters");
   if (r.decision !== "go" && !r.text?.trim()) throw new Error("text is required for ask and modify");
+  const plans = join(homedir(), ".claude", "plans") + "/";
+  if (!isAbsolute(r.planPath) || resolve(r.planPath) !== r.planPath || !r.planPath.startsWith(plans) || !r.planPath.endsWith(".md")) {
+    throw new Error("planPath must be an absolute .md path under ~/.claude/plans");
+  }
+  if (!Array.isArray(r.overrides) || !r.overrides.every((o) => typeof o?.question === "string" && typeof o?.answer === "string")) {
+    throw new Error("overrides must be {question, answer} strings");
+  }
+  if (r.text !== null && (typeof r.text !== "string" || Buffer.byteLength(r.text) > 65536)) {
+    throw new Error("text must be a string of at most 64 KB");
+  }
+}
+
+function validateSocket(p: string): void {
+  if (!isAbsolute(p)) throw new Error("socketPath must be absolute");
+  const st = statSync(p); // throws if missing
+  if (!st.isSocket() || st.uid !== process.getuid?.()) throw new Error("socketPath must be a socket you own");
 }
 
 /** Temp file + rename, so the gate never reads half a file. Returns the record path. */
@@ -79,13 +96,14 @@ export async function sendDecision(
   input: DecisionInput,
   dir: string = defaultDecisionsDir(),
 ): Promise<SendResult> {
+  validateSocket(input.socketPath); // before any write
   // Named fields only: extra keys from the renderer must not reach the record.
   const recordPath = await writeDecisionRecord(dir, {
     sessionId: input.sessionId,
     planPath: input.planPath,
     planSha256: input.planSha256,
     decision: input.decision,
-    overrides: input.overrides,
+    overrides: input.overrides.map(({ question, answer }) => ({ question, answer })),
     text: input.text,
     at: new Date().toISOString(),
   });

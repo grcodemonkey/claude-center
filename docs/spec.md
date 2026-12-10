@@ -100,8 +100,8 @@ One file per Decision: `<sessionId>-<epoch ms>.json`.
 
 ```json
 {
-  "sessionId": "37392633-c98b-4947-baa1-ed942bf79188",
-  "planPath": "/Users/jbell/.claude/plans/gate-Users-jbell-git-grcodemonkey-me.md",
+  "sessionId": "00000000-0000-4000-8000-000000000000",
+  "planPath": "/Users/<you>/.claude/plans/gate-Users-<you>-git-example.md",
   "planSha256": "<hash of the plan bytes at decision time>",
   "decision": "go",
   "overrides": [{ "question": "Migrate dev, then prod, with separate gos?", "answer": "Dev only now" }],

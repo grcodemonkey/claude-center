@@ -72,4 +72,13 @@ describe("parseGatePlan", () => {
     const crlf = parseGatePlan(Buffer.from(load("full.md").toString().replace(/\n/g, "\r\n")));
     expect({ ...crlf, sha256: "" }).toEqual({ ...full, sha256: "" });
   });
+
+  it("arrow-recommended: accepts ' → Recommended: ' with an optional 'Q: ' prefix", () => {
+    const p = parseGatePlan(Buffer.from("# T\n\n## Open questions\n- Q: Ship now? → Recommended: yes\n- Plain → Recommended: no\n- Old form — Recommended: maybe\n"));
+    expect(p.openQuestions).toEqual([
+      { question: "Ship now?", recommended: "yes" },
+      { question: "Plain", recommended: "no" },
+      { question: "Old form", recommended: "maybe" },
+    ]);
+  });
 });

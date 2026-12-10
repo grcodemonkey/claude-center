@@ -4,7 +4,8 @@ import type { ParsedGatePlan, RiskLevel } from "./session-types";
 
 export type { ParsedGatePlan, RiskLevel };
 
-const SEPARATOR = / — Recommended:(?: |$)/;
+// ` — Recommended: ` (Gate plan) or ` → Recommended: ` (/work-list plan, with an optional `Q: ` prefix)
+const SEPARATOR = / [—→] Recommended:(?: |$)/;
 
 // Lines outside code fences, so a plan that quotes the format example is not misread.
 export function unfencedLines(text: string): string[] {
@@ -19,7 +20,7 @@ export function unfencedLines(text: string): string[] {
 }
 
 // The lines of the `##` section with this name, up to the next level 1 or 2 heading; null if absent.
-function section(lines: string[], name: string): string[] | null {
+export function section(lines: string[], name: string): string[] | null {
   const start = lines.findIndex((l) => {
     const m = /^##\s+(.*)$/.exec(l);
     return m !== null && m[1].trim().toLowerCase() === name;
@@ -48,6 +49,16 @@ export function bullets(lines: string[] | null): string[] {
   return items;
 }
 
+export function parseOpenQuestions(lines: string[] | null): { question: string; recommended: string | null }[] {
+  return bullets(lines).map((raw) => {
+    const item = raw.replace(/^Q:\s+/, "");
+    const m = SEPARATOR.exec(item);
+    return m
+      ? { question: item.slice(0, m.index), recommended: item.slice(m.index + m[0].length).trim() || null }
+      : { question: item, recommended: null };
+  });
+}
+
 export function parseGatePlan(bytes: Buffer): ParsedGatePlan {
   // Hash the raw bytes, as ~/.claude/hooks/plan-gate.mjs does.
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -70,12 +81,7 @@ export function parseGatePlan(bytes: Buffer): ParsedGatePlan {
   });
 
   const questionSection = section(lines, "open questions");
-  const openQuestions = bullets(questionSection).map((item) => {
-    const m = SEPARATOR.exec(item);
-    return m
-      ? { question: item.slice(0, m.index), recommended: item.slice(m.index + m[0].length).trim() || null }
-      : { question: item, recommended: null };
-  });
+  const openQuestions = parseOpenQuestions(questionSection);
 
   const recommendationSection = section(lines, "recommendations");
   const recommendations = bullets(recommendationSection);

@@ -96,6 +96,9 @@ function newestPlanFile(files: string[], id: string): string | null {
   return best?.name ?? null;
 }
 
+// A task ID names the record file (card-sender SAFE_ID): a row with another ID makes no Card, not a Card that always fails.
+const safeId = (id: string | undefined): id is string => !!id && /^[\w#-][\w.#-]*$/.test(id) && !id.includes("..");
+
 export function readWorkList(dir: string, list: string): WorkList | null {
   let state: WorkListState;
   let files: string[];
@@ -107,7 +110,7 @@ export function readWorkList(dir: string, list: string): WorkList | null {
   }
   const planCards: PlanCard[] = [];
   for (const row of state.rows) {
-    if (row.phase !== "planned" || !row.id) continue; // exact match: `build(ready11-15)` and `plan-only` make no Card
+    if (row.phase !== "planned" || !safeId(row.id)) continue; // exact match: `build(ready11-15)` and `plan-only` make no Card
     const name = newestPlanFile(files, row.id);
     if (!name) continue;
     try {
@@ -120,7 +123,7 @@ export function readWorkList(dir: string, list: string): WorkList | null {
   const reportCards: ReportCard[] = [];
   for (const row of state.rows) {
     const name = `${row.id}-report.md`;
-    if (row.phase !== "reported" || !row.id || !files.includes(name)) continue; // the name must be a real entry of this folder
+    if (row.phase !== "reported" || !safeId(row.id) || !files.includes(name)) continue; // the name must be a real entry of this folder
     try {
       reportCards.push(parseReportCard(readFileSync(join(dir, name)), list, join(dir, name), row.id, row.task || row.id));
     } catch {

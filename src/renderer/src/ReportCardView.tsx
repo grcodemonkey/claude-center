@@ -37,9 +37,10 @@ export function ReportCardView({ card, live, state, dispatch, status, held, repl
   const mode = state.mode; // "modify" = post with edits, "ask" = fix PR
   const canSend = !locked && !!state.text.trim();
 
-  const post = () => !locked && onSend({ action: "post", text: null });
+  const post = () => !locked && mode === null && onSend({ action: "post", text: null }); // P with a box open would drop the typed words
   const open = (m: "modify" | "ask") => {
     if (locked) return;
+    if (mode !== null && mode !== m) dispatch({ type: "text", value: "" }); // edits must not go out as a fix note, or the reverse
     dispatch({ type: "open", mode: m });
     setTimeout(() => textBox.current?.focus()); // after the box renders
   };

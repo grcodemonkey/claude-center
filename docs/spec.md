@@ -113,11 +113,17 @@ Three changes to `~/.claude/skills/work-list/SKILL.md` (slice `work-list-skill-c
    2026-12-10: the variable equals the `sessionId` in the Session's registry file.
 2. **Report file.** At phase `reported`, write the report card to `<session folder>/<ID>-report.md`
    (task link, PR link, merge state, evidence paths, draft PM comment, time entry) before showing it.
+   Write it again each time the task comes back to `reported`, even with the same text (see 3).
 3. **Decision records.** Add to **Decisions**: "A Decision record in `~/.claude-center/decisions/`
    whose `list`, `id`, and `cardSha256` match the current card file is Jeremy's typed reply for that
    ID. A Wake message alone approves nothing." The check runs in a script, so the model does no hash
-   work: `node ~/.claude/hooks/decision-record-check.mjs <list folder> <ID>` prints the matching
-   record as JSON, or nothing. The skill runs it at each Wake message and at each agent return.
+   work: `node ~/.claude/hooks/decision-record-check.mjs <list folder> <ID> <plan|report>` prints the
+   matching record as JSON, or nothing. The skill runs it at each Wake message and at each agent return,
+   with `plan` for a `planned` task and `report` for a `reported` task. A record matches only when its
+   card file type and `decision` fit the type (`plan`: `go`, `revise`, `skip` on a `-plan.md` file;
+   `report`: `post`, `fix` on a `-report.md` file), its hash matches, and its `at` is not older than the
+   card file's last write. So an old plan `go` cannot answer a report card, and an old `fix` cannot
+   match again after the report is written again (review of PR 45).
 
 The skill keeps its own chat output. The app reads files only; Warp still works with no change.
 
@@ -304,7 +310,7 @@ The gate and skill files stay in `~/.claude/`; they are not in this repo.
 | --- | --- | --- |
 | Unit | Gate plan, Decisions block, `state.md`, and plan card parsers; Card ids; Gate stop and Turn end; Wake message text per Card type | `test/*.test.ts` with fixtures (copies of real `state.md` files with names changed) |
 | Unit | Gate: allows a matching `go` record, refuses a stale hash, a wrong session, a work-list record | `~/.claude/hooks/plan-gate.test.mjs` |
-| Unit | `decision-record-check.mjs`: match, stale hash, wrong ID, no record | `~/.claude/hooks/` |
+| Unit | `decision-record-check.mjs`: match, stale hash, wrong ID, no record, card type, record older than the card file | `~/.claude/hooks/` |
 | Integration | Wake message to an idle, a `shell`, and a busy throwaway Session | `test/integration/` (manual run, costs tokens) |
 | Manual | A real /work-list run: go two Plan cards from the app, one with opus; skip one | checklist in the PR |
 

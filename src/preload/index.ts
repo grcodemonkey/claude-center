@@ -3,6 +3,8 @@ import type { Api } from "./index.d";
 
 const api: Api = {
   send: (decision) => ipcRenderer.invoke("decision:send", decision),
+  sendPlanDecision: (req) => ipcRenderer.invoke("card:send-plan", req),
+  heldCardIds: () => ipcRenderer.invoke("card:held"),
   ask: (req) => ipcRenderer.invoke("session:ask", req),
   copyGoAndOpenWarp: () => ipcRenderer.invoke("decision:copy-go-open-warp"),
   listSessions: () => ipcRenderer.invoke("sessions:list"),

@@ -1,0 +1,182 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { mkdir, rename, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import {
+  defaultAttachmentsDir, defaultDecisionsDir, imageSentence, inFlight, sendWake, UUID, validateImages, validateSocket, writeAttachments,
+  type ImageInput,
+} from "./decision-sender";
+import type { PlanCard, SessionView } from "./session-types";
+
+export const MODELS = ["sonnet", "opus", "fable"] as const;
+export type Model = (typeof MODELS)[number];
+export type PlanAction = "go" | "manual" | "revise" | "skip";
+
+/** What the renderer may send. Main finds each Card by id in its own Session view; no path comes from here. */
+export type PlanDecisionRequest = {
+  sessionId: string;
+  /** One id, or several for a multi-select go (plain go only). */
+  cardIds: string[];
+  action: PlanAction;
+  /** go only: the card's own model is used when absent. */
+  model?: Model;
+  /** revise only. */
+  text?: string | null;
+  images?: ImageInput[];
+  /** Overrides of Open questions; every other question takes its recommended answer. */
+  overrides?: { cardId: string; question: string; answer: string }[];
+};
+
+export type PlanSendResult =
+  | { status: "sent" | "held"; recordPaths: string[] }
+  /** The grammar line (e.g. `go CLIENTS-101 opus`): the UI offers it as Copy reply and open Warp. */
+  | { status: "unreachable"; recordPaths: string[]; replyText: string }
+  | { status: "stale" | "in-flight" };
+
+export type WorkListRecord = {
+  kind: "work-list";
+  sessionId: string;
+  list: string;
+  id: string;
+  cardPath: string;
+  cardSha256: string;
+  decision: "go" | "revise" | "skip";
+  model: Model | null;
+  route: "manual" | null;
+  answers: { question: string; answer: string }[];
+  text: string | null;
+  images: string[];
+  at: string;
+};
+
+export type WakeItem = Pick<WorkListRecord, "id" | "decision" | "model" | "route" | "text" | "answers">;
+
+/** The skill's own reply grammar: `go A, B` · `go A opus` · `go A manual` · `revise A: note` · `skip A`. */
+export function replyLine(items: WakeItem[]): string {
+  const first = items[0];
+  if (first.decision === "revise") return `revise ${first.id}: ${first.text}`;
+  if (first.decision === "skip") return `skip ${first.id}`;
+  return `go ${items.map((i) => i.id).join(", ")}${first.model ? ` ${first.model}` : ""}${first.route === "manual" ? " manual" : ""}`;
+}
+
+/** Grammar line + record path(s) + numbered answer lines + image line. Pure. */
+export function planWakeMessage(items: WakeItem[], recordPaths: string[], images: string[] = []): string {
+  const many = items.length > 1;
+  const answers = items.flatMap((i) => i.answers.map((a) => `${many ? `${i.id}: ` : ""}${a.question} → ${a.answer}`));
+  const lines = answers.map((a, n) => `\n${n + 1}. ${a}`).join("");
+  const img = images.length ? "\n" + imageSentence(images).trim() : "";
+  return `${replyLine(items)} — Claude Center: Decision record${many ? "s" : ""} ${recordPaths.join(", ")}.${lines}${img}`;
+}
+
+const sha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+const ready = (status: string): boolean => status === "idle" || status === "shell"; // anything else, even unknown, is busy
+
+async function writeWorkListRecord(dir: string, r: WorkListRecord): Promise<string> {
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `wl-${basename(r.list)}-${r.id}-${Date.now()}.json`);
+  await writeFile(`${path}.tmp`, JSON.stringify(r, null, 2), { mode: 0o600 });
+  await rename(`${path}.tmp`, path); // temp + rename: the skill never reads half a file
+  return path;
+}
+
+type Held = { sessionId: string; cardIds: string[]; text: string };
+const held = new Map<string, Held>();
+
+/** Card ids with a Wake message that waits for the Session to leave busy. */
+export const heldCardIds = (): string[] => [...held.values()].flatMap((h) => h.cardIds);
+
+async function deliver(view: SessionView, text: string): Promise<"sent" | "unreachable"> {
+  if (view.messagingSocketPath === null) return "unreachable";
+  try {
+    validateSocket(view.messagingSocketPath);
+  } catch {
+    return "unreachable";
+  }
+  return sendWake(view.messagingSocketPath, text);
+}
+
+/** Call with each new set of Session views: drop held messages whose Card is gone, send those whose Session left busy. */
+export function releaseHeld(views: SessionView[]): void {
+  for (const [key, h] of held) {
+    const view = views.find((v) => v.sessionId === h.sessionId);
+    const live = new Set(view?.planCards.map((c) => c.id));
+    if (!view || !h.cardIds.every((id) => live.has(id))) {
+      held.delete(key); // the record stays; the skill finds it at its next step
+    } else if (ready(view.status)) {
+      held.delete(key);
+      void deliver(view, h.text).then((s) => s === "unreachable" && console.warn("held Wake message not delivered", h.cardIds));
+    }
+  }
+}
+
+export async function sendPlanDecision(
+  req: PlanDecisionRequest,
+  views: SessionView[],
+  dir: string = defaultDecisionsDir(),
+  attachmentsDir: string = defaultAttachmentsDir(),
+): Promise<PlanSendResult> {
+  // Trust boundary: shape checks first, nothing written until all pass.
+  if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
+  if (!Array.isArray(req.cardIds) || req.cardIds.length === 0 || new Set(req.cardIds).size !== req.cardIds.length) {
+    throw new Error("cardIds must be a non-empty list without duplicates");
+  }
+  if (!["go", "manual", "revise", "skip"].includes(req.action)) throw new Error("bad action");
+  if (req.cardIds.length > 1 && (req.action !== "go" || req.model !== undefined)) throw new Error("a multi-select allows only a plain go");
+  if (req.model !== undefined && (req.action !== "go" || !MODELS.includes(req.model))) throw new Error("model must be sonnet, opus, or fable, with go");
+  const text = req.text ?? null;
+  if (req.action === "revise") {
+    if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > 65536) throw new Error("revise needs text of at most 64 KB");
+  } else if (text !== null) throw new Error("only revise has text");
+  const images = validateImages(req.images);
+  if (images.length > 0 && req.action !== "revise") throw new Error("only revise has images");
+  const overrides = req.overrides ?? [];
+  if (!Array.isArray(overrides) || !overrides.every((o) => [o?.cardId, o?.question, o?.answer].every((x) => typeof x === "string"))) {
+    throw new Error("overrides must be {cardId, question, answer} strings");
+  }
+
+  // Stale or unknown Card: refused, nothing written. The file is hashed again, not only compared by id.
+  const view = views.find((v) => v.sessionId === req.sessionId);
+  const cards = req.cardIds.map((id) => view?.planCards.find((c) => c.id === id));
+  if (!view || cards.some((c) => !c || sha(c.planPath) !== c.sha256 || c.sha256 !== c.id.split(":").pop())) return { status: "stale" };
+  const planCards = cards as PlanCard[];
+
+  const answersOf = (c: PlanCard): { question: string; answer: string }[] =>
+    req.action !== "go" ? [] : c.openQuestions.map((q) => {
+      const o = overrides.find((x) => x.cardId === c.id && x.question === q.question && x.answer.trim());
+      const answer = o?.answer ?? q.recommended;
+      if (answer === null) throw new Error("a go must answer every question that has no recommended answer");
+      return { question: q.question, answer };
+    });
+  const items: WakeItem[] = planCards.map((c) => ({
+    id: c.taskId,
+    decision: req.action === "revise" ? "revise" : req.action === "skip" ? "skip" : "go",
+    model: req.model ?? null,
+    route: req.action === "manual" ? "manual" : null,
+    text,
+    answers: answersOf(c),
+  }));
+
+  if (inFlight.has(view.sessionId)) return { status: "in-flight" };
+  inFlight.add(view.sessionId);
+  try {
+    const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
+    const at = new Date().toISOString();
+    const recordPaths: string[] = [];
+    for (const [n, c] of planCards.entries()) {
+      const { id, decision, model, route, answers } = items[n];
+      recordPaths.push(await writeWorkListRecord(dir, {
+        kind: "work-list", sessionId: view.sessionId, list: dirname(c.planPath), id, cardPath: c.planPath, cardSha256: c.sha256,
+        decision, model, route, answers, text, images: paths, at,
+      }));
+    }
+    const message = planWakeMessage(items, recordPaths, paths);
+    if (!ready(view.status)) {
+      held.set(randomUUID(), { sessionId: view.sessionId, cardIds: req.cardIds, text: message });
+      return { status: "held", recordPaths };
+    }
+    const status = await deliver(view, message);
+    return status === "sent" ? { status, recordPaths } : { status, recordPaths, replyText: replyLine(items) };
+  } finally {
+    inFlight.delete(view.sessionId);
+  }
+}

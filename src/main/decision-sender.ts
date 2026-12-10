@@ -65,7 +65,7 @@ export function validateImages(images: unknown): ImageInput[] {
 }
 
 /** Temp file + rename for each image. Call only after every check passed. Returns the absolute paths. */
-async function writeAttachments(dir: string, sessionId: string, images: ImageInput[]): Promise<string[]> {
+export async function writeAttachments(dir: string, sessionId: string, images: ImageInput[]): Promise<string[]> {
   if (images.length === 0) return [];
   await mkdir(dir, { recursive: true, mode: 0o700 });
   await chmod(dir, 0o700); // mkdir does not change the mode of a folder that exists
@@ -99,7 +99,7 @@ export async function pruneAttachments(dir: string = defaultAttachmentsDir(), ma
   }
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_HEX = /^[0-9a-f]{64}$/; // lowercase only: the gate compares with ===
 
 /** The renderer is a trust boundary: the sessionId goes into a file name. */
@@ -121,7 +121,7 @@ function validate(r: Omit<DecisionRecord, "at" | "images">): void {
   if (Buffer.byteLength(JSON.stringify(r.overrides)) > 65536) throw new Error("overrides must be at most 64 KB");
 }
 
-function validateSocket(p: string): void {
+export function validateSocket(p: string): void {
   if (!isAbsolute(p)) throw new Error("socketPath must be absolute");
   const st = statSync(p); // throws if missing
   if (!st.isSocket() || st.uid !== process.getuid?.()) throw new Error("socketPath must be a socket you own");
@@ -139,7 +139,7 @@ export async function writeDecisionRecord(dir: string, record: DecisionRecord): 
 }
 
 /** Empty with no images, so a Wake message without images keeps its text. */
-const imageSentence = (images: string[]): string =>
+export const imageSentence = (images: string[]): string =>
   images.length === 0 ? "" : ` It has ${images.length} image${images.length === 1 ? "" : "s"} from Jeremy: ${images.join(", ")}. Read each one.`;
 
 export function wakeMessage(decision: DecisionKind, recordPath: string, planPath: string, images: string[] = []): string {
@@ -198,7 +198,7 @@ export async function sendDecision(
 export const turnWakeMessage = (text: string, images: string[] = []): string =>
   `Claude Center: a message from Jeremy: ${text}${images.length ? "\n\n" + imageSentence(images).trim() : ""}`;
 
-const inFlight = new Set<string>(); // shared by Decisions and Asks: one send per Session at a time
+export const inFlight = new Set<string>(); // shared by Decisions and Asks: one send per Session at a time
 
 /** The IPC entry: trust only the Session view main just read, never renderer paths. Refusals write nothing. */
 export async function sendForSession(

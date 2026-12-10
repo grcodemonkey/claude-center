@@ -29,7 +29,30 @@ export interface TurnAsk {
 
 export type AskResult = { status: "sent" | "unreachable" } | { status: "not-waiting" | "in-flight" };
 
+export interface PlanDecisionRequest {
+  sessionId: string;
+  /** One id, or several for a multi-select go (plain go only). */
+  cardIds: string[];
+  action: "go" | "manual" | "revise" | "skip";
+  /** go only; absent = the card's own route and model. */
+  model?: "sonnet" | "opus" | "fable";
+  /** revise only. */
+  text?: string | null;
+  images?: ImageInput[];
+  /** Overrides only; every other Open question takes its recommended answer. */
+  overrides?: { cardId: string; question: string; answer: string }[];
+}
+
+export type PlanSendResult =
+  | { status: "sent" | "held"; recordPaths: string[] }
+  /** replyText is the grammar line for Copy reply and open Warp. */
+  | { status: "unreachable"; recordPaths: string[]; replyText: string }
+  | { status: "stale" | "in-flight" };
+
 export interface Api {
+  sendPlanDecision(request: PlanDecisionRequest): Promise<PlanSendResult>;
+  /** Card ids whose Wake message waits for the Session to finish its step. */
+  heldCardIds(): Promise<string[]>;
   send(request: DecisionRequest): Promise<SendResult>;
   ask(request: TurnAsk): Promise<AskResult>;
   copyGoAndOpenWarp(): Promise<void>;

@@ -1,6 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { askSession, pruneAttachments, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
+import { heldCardIds, releaseHeld, sendPlanDecision, type PlanDecisionRequest } from "./card-sender";
 import { listSessions, watchSessions } from "./session-reader";
 
 export const mainWindowOptions = {
@@ -35,6 +36,8 @@ app.whenReady().then(() => {
   if (!app.isPackaged) app.dock?.setIcon(join(app.getAppPath(), "build", "icon.png")); // packaged: electron-builder sets the icon
   void pruneAttachments(); // deletes Attachments older than 7 days; never throws
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
+  ipcMain.handle("card:send-plan", (_e, req: PlanDecisionRequest) => sendPlanDecision(req, listSessions()));
+  ipcMain.handle("card:held", () => heldCardIds());
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
   ipcMain.handle("decision:copy-go-open-warp", async () => {
@@ -44,6 +47,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("sessions:list", () => listSessions());
   stopWatching = watchSessions((list) => {
+    releaseHeld(list); // send held Wake messages of Sessions that left busy; drop those of gone Cards
     app.setBadgeCount(list.filter((s) => s.gateStop || s.lastMessage !== null).length); // = Waiting for you; 0 clears the badge
     BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list));
   });

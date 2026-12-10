@@ -11,7 +11,8 @@
     "test": "vitest run",
     "lint": "eslint .",
     "package": "npm run build && electron-builder --mac --dir",
-    "capture": "node scripts/capture-inbox.mjs"
+    "capture": "node scripts/capture-inbox.mjs",
+    "test:integration": "vitest run --config test/integration/vitest.config.ts"
   },
   "dependencies": {
     "react": "^19.3.1",

@@ -19,6 +19,12 @@ function createWindow(): void {
   const win = new BrowserWindow(mainWindowOptions);
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else win.loadFile(join(__dirname, "../renderer/index.html"));
+  // The preload gives window.api to any page in this window, so it never loads another page.
+  win.webContents.on("will-navigate", (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith("https:")) shell.openExternal(url);
+    return { action: "deny" };
+  });
 }
 
 let stopWatching: (() => void) | undefined;
@@ -32,7 +38,10 @@ app.whenReady().then(() => {
     if (err) throw new Error(err);
   });
   ipcMain.handle("sessions:list", () => listSessions());
-  stopWatching = watchSessions((list) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list)));
+  stopWatching = watchSessions((list) => {
+    app.setBadgeCount(list.filter((s) => s.gateStop).length); // 0 clears the badge
+    BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list));
+  });
   createWindow();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();

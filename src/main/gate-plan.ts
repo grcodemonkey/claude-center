@@ -1,16 +1,8 @@
 import { createHash } from "node:crypto";
 
-export type RiskLevel = "high" | "medium" | "low";
+import type { ParsedGatePlan, RiskLevel } from "./session-types";
 
-export type ParsedGatePlan = {
-  title: string | null;
-  summary: string | null;
-  risks: { level: RiskLevel; text: string }[];
-  openQuestions: { question: string; recommended: string | null }[];
-  recommendations: string[];
-  hasFixedSections: boolean;
-  sha256: string;
-};
+export type { ParsedGatePlan, RiskLevel };
 
 const SEPARATOR = / — Recommended:(?: |$)/;
 

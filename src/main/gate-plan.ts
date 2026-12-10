@@ -12,7 +12,7 @@ export type ParsedGatePlan = {
   sha256: string;
 };
 
-const SEPARATOR = " — Recommended: ";
+const SEPARATOR = / — Recommended:(?: |$)/;
 
 // Lines outside code fences, so a plan that quotes the format example is not misread.
 function unfencedLines(text: string): string[] {
@@ -63,33 +63,32 @@ export function parseGatePlan(bytes: Buffer): ParsedGatePlan {
 
   const title = lines.find((l) => l.startsWith("# "))?.slice(2) ?? null;
 
-  const context = section(lines, "context");
-  const para = (context ?? []).filter((_, i, all) => {
-    const first = all.findIndex((l) => l.trim() !== "");
-    const blank = all.findIndex((l, j) => j > first && l.trim() === "");
-    return first >= 0 && i >= first && (blank < 0 || i < blank);
-  });
-  const summary = context ? para.map((l) => l.trim()).join(" ") || null : null;
+  const context = section(lines, "context")?.map((l) => l.trim());
+  const first = context?.findIndex((l) => l !== "") ?? -1;
+  const rest = first < 0 ? [] : context!.slice(first);
+  const end = rest.indexOf("");
+  const summary = rest.slice(0, end < 0 ? undefined : end).join(" ") || null;
 
-  const risks = bullets(section(lines, "risks")).map((item) => {
+  const riskSection = section(lines, "risks");
+  const risks = bullets(riskSection).map((item) => {
     const tag = /^\[(high|medium|low)\]\s*(.*)$/i.exec(item);
     return tag
       ? { level: tag[1].toLowerCase() as RiskLevel, text: tag[2] }
       : { level: "medium" as const, text: item };
   });
 
-  const openQuestions = bullets(section(lines, "open questions")).map((item) => {
-    const i = item.indexOf(SEPARATOR);
-    return i < 0
-      ? { question: item, recommended: null }
-      : { question: item.slice(0, i), recommended: item.slice(i + SEPARATOR.length) };
+  const questionSection = section(lines, "open questions");
+  const openQuestions = bullets(questionSection).map((item) => {
+    const m = SEPARATOR.exec(item);
+    return m
+      ? { question: item.slice(0, m.index), recommended: item.slice(m.index + m[0].length).trim() || null }
+      : { question: item, recommended: null };
   });
 
-  const recommendations = bullets(section(lines, "recommendations"));
+  const recommendationSection = section(lines, "recommendations");
+  const recommendations = bullets(recommendationSection);
 
-  const hasFixedSections = ["risks", "open questions", "recommendations"].some(
-    (n) => section(lines, n) !== null,
-  );
+  const hasFixedSections = [riskSection, questionSection, recommendationSection].some((s) => s !== null);
 
   return { title, summary, risks, openQuestions, recommendations, hasFixedSections, sha256 };
 }

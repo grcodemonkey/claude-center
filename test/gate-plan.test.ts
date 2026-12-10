@@ -47,6 +47,11 @@ describe("parseGatePlan", () => {
     ]);
   });
 
+  it("question-recommended-split: an empty answer gives null and no separator leak", () => {
+    const p = parseGatePlan(Buffer.from("# T\n\n## Open questions\n- Q — Recommended:\n"));
+    expect(p.openQuestions).toEqual([{ question: "Q", recommended: null }]);
+  });
+
   it("missing-section-empty: missing sections give [], flag only when none exist", () => {
     const old = parseGatePlan(load("no-fixed-sections.md"));
     expect(old).toMatchObject({ risks: [], openQuestions: [], recommendations: [], hasFixedSections: false });

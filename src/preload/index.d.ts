@@ -1,3 +1,5 @@
+import type { SessionView } from "../main/session-types";
+
 export interface DecisionInput {
   sessionId: string;
   planPath: string;
@@ -16,6 +18,8 @@ export interface SendResult {
 export interface Api {
   send(decision: DecisionInput): Promise<SendResult>;
   copyGoAndOpenWarp(): Promise<void>;
+  listSessions(): Promise<SessionView[]>;
+  onSessionsChanged(cb: (list: SessionView[]) => void): () => void;
 }
 
 declare global {

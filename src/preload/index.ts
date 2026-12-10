@@ -4,6 +4,12 @@ import type { Api } from "./index.d";
 const api: Api = {
   send: (decision) => ipcRenderer.invoke("decision:send", decision),
   copyGoAndOpenWarp: () => ipcRenderer.invoke("decision:copy-go-open-warp"),
+  listSessions: () => ipcRenderer.invoke("sessions:list"),
+  onSessionsChanged: (cb) => {
+    const handler = (_e: unknown, list: Parameters<typeof cb>[0]) => cb(list);
+    ipcRenderer.on("sessions:changed", handler);
+    return () => ipcRenderer.removeListener("sessions:changed", handler);
+  },
 };
 
 contextBridge.exposeInMainWorld("api", api);

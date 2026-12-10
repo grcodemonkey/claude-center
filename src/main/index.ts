@@ -2,8 +2,9 @@ import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { answerBlock, askSession, pruneAttachments, sendForSession, type BlockAnswers, type DecisionRequest, type TurnAsk } from "./decision-sender";
 import { unsentCardCount } from "./card-count";
-import { copyLineFor, heldCardIds, releaseHeld, sentCardIds, sendPlanDecision, type PlanDecisionRequest } from "./card-sender";
+import { copyLineFor, heldCardIds, releaseHeld, sentCardIds, sendPlanDecision, sendReportDecision, type PlanDecisionRequest, type ReportDecisionRequest } from "./card-sender";
 import { contextTailFor, listNoLiveSessionCards, listSessions, watchSessions } from "./session-reader";
+import { isReportCard, type PlanCard } from "./session-types";
 import { planMarkdownFor } from "./work-list-reader";
 
 export const mainWindowOptions = {
@@ -39,12 +40,13 @@ app.whenReady().then(() => {
   void pruneAttachments(); // deletes Attachments older than 7 days; never throws
   ipcMain.handle("decision:send", (_e, req: DecisionRequest) => sendForSession(req, listSessions()));
   ipcMain.handle("card:send-plan", (_e, req: PlanDecisionRequest) => sendPlanDecision(req, listSessions(), undefined, undefined, () => listSessions()));
+  ipcMain.handle("card:send-report", (_e, req: ReportDecisionRequest) => sendReportDecision(req, listSessions(), undefined, () => listSessions()));
   ipcMain.handle("card:held", () => heldCardIds());
   ipcMain.handle("card:no-live", () => listNoLiveSessionCards(listSessions()));
   ipcMain.handle("card:plan-markdown", (_e, cardId: unknown) => {
     if (typeof cardId !== "string") return null;
     const views = listSessions();
-    return planMarkdownFor([...views.flatMap((v) => v.planCards), ...listNoLiveSessionCards(views)], cardId); // main finds the path; none comes from the renderer
+    return planMarkdownFor([...views.flatMap((v) => v.planCards), ...listNoLiveSessionCards(views).filter((c): c is PlanCard => !isReportCard(c))], cardId); // main finds the path; none comes from the renderer
   });
   ipcMain.handle("reply:copy", async (_e, cardId: unknown, openWarp: unknown) => {
     if (typeof cardId !== "string") throw new Error("bad card id");

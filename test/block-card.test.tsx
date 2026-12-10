@@ -21,7 +21,7 @@ const ds: OpenDecision[] = [
 ];
 const view = (over: Partial<SessionView> = {}): SessionView => ({
   pid: 1, sessionId: SID, cwd: "/work/iota", kind: "interactive", status: "idle", statusSince: 0, messagingSocketPath: null, label: "Project Iota",
-  planPath: "/p.md", gateStop: false, plan: null, lastMessage: "Done.", openDecisions: ds, planCards: [], ...over,
+  planPath: "/p.md", gateStop: false, plan: null, lastMessage: "Done.", openDecisions: ds, planCards: [], reportCards: [], ...over,
 });
 const plan = (taskId: string, openQuestions: PlanCard["openQuestions"] = [{ question: "Round?", recommended: "per cart" }]): PlanCard => ({
   id: `plan:demo:${taskId}:${"a".repeat(64)}`, list: "demo", taskId, taskName: `Task ${taskId}`, taskUrl: null, planPath: "/p.md", sha256: "a".repeat(64),

@@ -6,7 +6,7 @@ import {
   defaultAttachmentsDir, defaultDecisionsDir, imageSentence, inFlight, sendWake, UUID, validateImages, validateSocket, writeAttachments,
   type ImageInput,
 } from "./decision-sender";
-import type { PlanCard, SessionView } from "./session-types";
+import { isReportCard, type PlanCard, type ReportCard, type SessionView } from "./session-types";
 
 export const MODELS = ["sonnet", "opus", "fable"] as const;
 export type Model = (typeof MODELS)[number];
@@ -40,7 +40,7 @@ export type WorkListRecord = {
   id: string;
   cardPath: string;
   cardSha256: string;
-  decision: "go" | "revise" | "skip";
+  decision: "go" | "revise" | "skip" | "post" | "fix";
   model: Model | null;
   route: "manual" | null;
   answers: { question: string; answer: string }[];
@@ -95,7 +95,7 @@ const held = new Map<string, Held>();
 /** Card ids with a Wake message that waits for the Session to leave busy. */
 export const heldCardIds = (): string[] => [...held.values()].flatMap((h) => h.cardIds);
 
-/** Plan cards whose Wake message went out. Dropped when the Card leaves the views (see releaseHeld). */
+/** Plan and Report cards whose Wake message went out. Dropped when the Card leaves the views (see releaseHeld). */
 const sentIds = new Set<string>();
 export const sentCardIds = (): string[] => [...sentIds];
 
@@ -103,10 +103,10 @@ export const sentCardIds = (): string[] => [...sentIds];
 const unreachableReplies = new Map<string, string>();
 
 /** The one line "Copy reply" may put on the clipboard for a Card; null for an unknown Card. Pure. */
-export function copyLineFor(cardId: string, views: SessionView[], noLive: PlanCard[], replies: ReadonlyMap<string, string> = unreachableReplies): string | null {
+export function copyLineFor(cardId: string, views: SessionView[], noLive: (PlanCard | ReportCard)[], replies: ReadonlyMap<string, string> = unreachableReplies): string | null {
   const none = noLive.find((c) => c.id === cardId);
-  if (none) return `go ${none.taskId}`;
-  return views.some((v) => v.planCards.some((c) => c.id === cardId)) ? (replies.get(cardId) ?? null) : null;
+  if (none) return isReportCard(none) ? `post ${none.taskId}` : `go ${none.taskId}`;
+  return views.some((v) => [...v.planCards, ...v.reportCards].some((c) => c.id === cardId)) ? (replies.get(cardId) ?? null) : null;
 }
 
 async function deliver(view: SessionView, text: string): Promise<"sent" | "unreachable"> {
@@ -126,12 +126,12 @@ async function deliver(view: SessionView, text: string): Promise<"sent" | "unrea
  * shortcut: a release send that fails only logs (the record stays, the skill finds it); surface it in the UI if seen.
  */
 export function releaseHeld(views: SessionView[]): void {
-  const present = new Set(views.flatMap((v) => v.planCards.map((c) => c.id)));
+  const present = new Set(views.flatMap((v) => [...v.planCards, ...v.reportCards].map((c) => c.id)));
   for (const id of sentIds) if (!present.has(id)) sentIds.delete(id);
   for (const id of unreachableReplies.keys()) if (!present.has(id)) unreachableReplies.delete(id);
   for (const [key, h] of held) {
     const view = views.find((v) => v.sessionId === h.sessionId);
-    const live = new Set(view?.planCards.map((c) => c.id));
+    const live = new Set([...(view?.planCards ?? []), ...(view?.reportCards ?? [])].map((c) => c.id));
     if (!view || !h.cardIds.every((id) => live.has(id))) {
       held.delete(key); // the record stays; the skill finds it at its next step
     } else if (ready(view.status) && !inFlight.has(view.sessionId)) {
@@ -224,6 +224,63 @@ export async function sendPlanDecision(
     const replyText = replyLine(items);
     req.cardIds.forEach((id) => unreachableReplies.set(id, replyText));
     return { status, recordPaths, replyText };
+  } finally {
+    inFlight.delete(view.sessionId);
+  }
+}
+
+/** What the renderer may send for a Report card. Main finds the Card by id in its own Session view; no path comes from here. */
+export type ReportDecisionRequest = {
+  sessionId: string;
+  cardId: string;
+  action: "post" | "fix";
+  /** post: the edits (absent = post as written). fix: the note (required). */
+  text?: string | null;
+};
+
+/** The skill's own reply grammar for a Report card: `post A` · `post A: edits` · `fix PR A: note`. Pure. */
+export const reportReplyLine = (id: string, action: "post" | "fix", text: string | null): string =>
+  action === "fix" ? `fix PR ${id}: ${text}` : text ? `post ${id}: ${text}` : `post ${id}`;
+
+export async function sendReportDecision(
+  req: ReportDecisionRequest,
+  views: SessionView[],
+  dir: string = defaultDecisionsDir(),
+  fresh: () => SessionView[] = () => views,
+): Promise<PlanSendResult> {
+  if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
+  if (typeof req.cardId !== "string") throw new Error("cardId must be a string");
+  if (req.action !== "post" && req.action !== "fix") throw new Error("bad action");
+  const text = req.text ?? null;
+  if (text !== null && (typeof text !== "string" || Buffer.byteLength(text) > MAX_TEXT)) throw new Error("text must be a string of at most 64 KB");
+  if (req.action === "fix" && !text?.trim()) throw new Error("fix needs text of at most 64 KB");
+  const sendText = text?.trim() ? text : null; // a blank post is a plain post
+
+  const view = views.find((v) => v.sessionId === req.sessionId);
+  const c = view?.reportCards.find((x) => x.id === req.cardId);
+  if (!view || !c || sha(c.reportPath) !== c.sha256 || c.sha256 !== c.id.split(":").pop()) return { status: "stale" };
+
+  if (inFlight.has(view.sessionId) || heldCardIds().includes(c.id)) return { status: "in-flight" };
+  inFlight.add(view.sessionId);
+  try {
+    const recordPath = await writeWorkListRecord(dir, {
+      kind: "work-list", sessionId: view.sessionId, list: dirname(c.reportPath), id: c.taskId, cardPath: c.reportPath, cardSha256: c.sha256,
+      decision: req.action, model: null, route: null, answers: [], text: sendText, images: [], at: new Date().toISOString(),
+    });
+    const replyText = reportReplyLine(c.taskId, req.action, sendText);
+    const message = `${replyText} — Claude Center: Decision record ${recordPath}.`;
+    const statusNow = fresh().find((v) => v.sessionId === view.sessionId)?.status ?? view.status; // see sendPlanDecision
+    if (!ready(statusNow)) {
+      held.set(randomUUID(), { sessionId: view.sessionId, cardIds: [c.id], text: message });
+      return { status: "held", recordPaths: [recordPath] };
+    }
+    const status = await deliver(view, message);
+    if (status === "sent") {
+      sentIds.add(c.id);
+      return { status, recordPaths: [recordPath] };
+    }
+    unreachableReplies.set(c.id, replyText);
+    return { status, recordPaths: [recordPath], replyText };
   } finally {
     inFlight.delete(view.sessionId);
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { PlanCard, SessionView } from "../../main/session-types";
+import type { PlanCard, ReportCard, SessionView } from "../../main/session-types";
 import type { BlockAnswers, DecisionRequest, TurnAsk } from "../../preload/index.d";
 import { unsentCardCount } from "../../main/card-count";
 import { droppedSelection, groupSelection, selectionOverrides, type Answers } from "./block-state";
@@ -11,10 +11,11 @@ import { buildDeck, deckCards } from "./deck-state";
 import { initialState, readImages, reducer, snapshotStays, type CardAction, type CardState } from "./decision-state";
 import { PlanCardView, type PlanSend, type PlanStatus } from "./PlanCardView";
 import { PlanView } from "./PlanView";
+import { ReportCardView, type ReportSend } from "./ReportCardView";
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionView[]>([]);
-  const [noLive, setNoLive] = useState<PlanCard[]>([]); // Plan cards of Work lists with no live Session
+  const [noLive, setNoLive] = useState<(PlanCard | ReportCard)[]>([]); // Plan and Report cards of Work lists with no live Session
   const [heldIds, setHeldIds] = useState<string[]>([]); // Plan cards whose Wake message waits for the Session
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   // The plan view belongs to one Card (its deck key); selecting another shows that Card.
@@ -68,7 +69,7 @@ export default function App() {
   if (Object.keys(sent).some((id) => !stays(id))) setSent((p) => Object.fromEntries(Object.entries(p).filter(([id]) => stays(id)))); // render-time adjust
 
   // The Card Deck: a sent Gate or Turn end card shows from its snapshot; Plan cards always come from the live list.
-  const views = sessions.map((s) => (stays(s.sessionId) ? { ...sent[s.sessionId].view, planCards: s.planCards } : s));
+  const views = sessions.map((s) => (stays(s.sessionId) ? { ...sent[s.sessionId].view, planCards: s.planCards, reportCards: s.reportCards } : s));
   const deck = buildDeck(views, noLive);
   const cards = deckCards(deck);
   const selKey = cards.some((c) => c.card.key === selectedKey) ? selectedKey : (cards[0]?.card.key ?? null);
@@ -76,7 +77,7 @@ export default function App() {
   const selected = sel?.card.kind === "gate" || sel?.card.kind === "block" ? sel.session : null; // the Session of a Gate or Turn end card
 
   // Plan card state drops with its Card (a sent Card stays marked until it leaves the deck).
-  const planIds = new Set(cards.flatMap((c) => (c.card.plan ? [c.card.key] : [])));
+  const planIds = new Set(cards.flatMap((c) => (c.card.plan || c.card.report ? [c.card.key] : []))); // Plan and Report cards
   const keep = <T,>(m: Record<string, T>) => Object.fromEntries(Object.entries(m).filter(([id]) => planIds.has(id)));
   if (Object.keys(planStatus).some((id) => !planIds.has(id))) setPlanStatus(keep);
   if (Object.keys(drafts).some((id) => !planIds.has(id))) setDrafts(keep);
@@ -176,6 +177,19 @@ export default function App() {
     setPlanStatus((p) => ({ ...p, ...Object.fromEntries(all.map((c) => [c.id, { status: "pending" as PlanStatus, replyText: null }])) }));
     for (const g of groups) await sendPlan(g.sessionId, g.cards, { action: "go", text: null }, selectionOverrides(g.cards, drafts) as { cardId: string; question: string; answer: string }[], []);
   };
+  // A Report card: one request for one Card; main builds the Wake line.
+  const sendReport = async (sessionId: string, card: ReportCard, req: ReportSend) => {
+    const set = (v: { status: PlanStatus; replyText: string | null }) => setPlanStatus((p) => ({ ...p, [card.id]: v }));
+    set({ status: "pending", replyText: null });
+    try {
+      const r = await window.api.sendReportDecision({ sessionId, cardId: card.id, ...req });
+      set({ status: r.status === "held" ? "sent" : r.status, replyText: r.status === "unreachable" ? r.replyText : null });
+      if (r.status === "held") refreshExtras();
+    } catch (e) {
+      console.warn("send report decision failed", e);
+      set({ status: "error", replyText: null });
+    }
+  };
   const draftDispatch = (id: string) => (a: CardAction) => setDrafts((p) => ({ ...p, [id]: reducer(p[id] ?? initialState, a) }));
   const openPlanCardText = (id: string) =>
     window.api.planMarkdown(id).then(
@@ -267,7 +281,7 @@ export default function App() {
 
   const marks: Record<string, string> = {};
   for (const { card, session } of cards) {
-    if (card.plan) {
+    if (card.plan || card.report) {
       const st = planStatus[card.key]?.status;
       if (heldIds.includes(card.key)) marks[card.key] = "Held";
       else if (st === "sent") marks[card.key] = "Sent";
@@ -296,6 +310,18 @@ export default function App() {
           <p className="empty">Nothing waits for you.</p>
         ) : tail && tail.key === selKey ? (
           <ContextTail markdown={tail.markdown} onBack={() => setTail(null)} />
+        ) : sel.card.report ? (
+          <ReportCardView
+            key={sel.card.key}
+            card={sel.card.report}
+            live={sel.session !== null}
+            state={drafts[sel.card.key] ?? initialState}
+            dispatch={draftDispatch(sel.card.key)}
+            status={planStatus[sel.card.key]?.status ?? null}
+            held={heldIds.includes(sel.card.key)}
+            replyText={planStatus[sel.card.key]?.replyText ?? null}
+            onSend={(req) => sel.session && void sendReport(sel.session.sessionId, sel.card.report!, req)}
+          />
         ) : sel.card.plan ? (
           showPlan ? (
             <PlanView markdown={planText!.markdown} onBack={back} />

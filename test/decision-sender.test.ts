@@ -203,6 +203,7 @@ async function view(over: Partial<SessionView> = {}): Promise<SessionView> {
     lastMessage: null,
     openDecisions: [],
     planCards: [],
+    reportCards: [],
     ...over,
   };
 }

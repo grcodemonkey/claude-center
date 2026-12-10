@@ -52,6 +52,27 @@ export type PlanCard = {
   openQuestions: { question: string; recommended: string | null }[];
 };
 
+/** A Report card (CONTEXT.md): one `reported` row of a Work list, with its `<ID>-report.md`. Fields after `markdown` are best-effort. */
+export type ReportCard = {
+  /** `report:<list>:<ID>:<report sha256>`; a rewritten report is a new Card. */
+  id: string;
+  list: string;
+  taskId: string;
+  /** The report's first `# ` line, else the row's task name. */
+  title: string;
+  reportPath: string;
+  sha256: string;
+  markdown: string;
+  taskUrl: string | null;
+  prUrl: string | null;
+  mergeState: string | null;
+  /** Paths to .png/.jpg files named in the report. */
+  evidence: string[];
+  timeEntry: string | null;
+};
+
+export const isReportCard = (c: PlanCard | ReportCard): c is ReportCard => "reportPath" in c;
+
 export type SessionView = Omit<Session, "name"> & {
   label: string;
   planPath: string;
@@ -64,4 +85,6 @@ export type SessionView = Omit<Session, "name"> & {
   openDecisions: OpenDecision[];
   /** Plan cards of the Work lists linked to this Session. */
   planCards: PlanCard[];
+  /** Report cards of the Work lists linked to this Session. */
+  reportCards: ReportCard[];
 };

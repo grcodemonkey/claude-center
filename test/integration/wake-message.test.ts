@@ -93,7 +93,7 @@ it("plan-decision-held-while-busy-then-sent", async () => {
   await writeFile(planPath, "# CLIENTS-101 — Invented task\n\n## Approach\nDo it.\n");
   const card = parsePlanCard(await readFile(planPath), "live", planPath)!;
   const view = (s: Session): SessionView =>
-    ({ ...s, label: "live", planPath: "", gateStop: false, plan: null, lastMessage: null, openDecisions: [], planCards: [card] }) as unknown as SessionView;
+    ({ ...s, label: "live", planPath: "", gateStop: false, plan: null, lastMessage: null, openDecisions: [], planCards: [card], reportCards: [] }) as unknown as SessionView;
   const decisions = join(root, "decisions");
   await mkdir(decisions);
 

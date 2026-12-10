@@ -1,4 +1,4 @@
-import type { PlanCard, SessionView } from "../main/session-types";
+import type { PlanCard, ReportCard, SessionView } from "../main/session-types";
 
 // Copies of the types in src/main/decision-sender.ts (that file imports Node, which the web tsconfig cannot read).
 // No planPath or socketPath: main takes both from its own Session view.
@@ -54,6 +54,14 @@ export interface PlanDecisionRequest {
   overrides?: { cardId: string; question: string; answer: string }[];
 }
 
+export interface ReportDecisionRequest {
+  sessionId: string;
+  cardId: string;
+  action: "post" | "fix";
+  /** post: the edits (optional). fix: the note (required). */
+  text?: string | null;
+}
+
 export type PlanSendResult =
   | { status: "sent" | "held"; recordPaths: string[] }
   /** replyText is the grammar line for Copy reply and open Warp. */
@@ -62,10 +70,11 @@ export type PlanSendResult =
 
 export interface Api {
   sendPlanDecision(request: PlanDecisionRequest): Promise<PlanSendResult>;
+  sendReportDecision(request: ReportDecisionRequest): Promise<PlanSendResult>;
   /** Card ids whose Wake message waits for the Session to finish its step. */
   heldCardIds(): Promise<string[]>;
-  /** Plan cards of Work lists with no live Session. */
-  noLiveCards(): Promise<PlanCard[]>;
+  /** Plan and Report cards of Work lists with no live Session. */
+  noLiveCards(): Promise<(PlanCard | ReportCard)[]>;
   /** The Plan file text of a Card, by Card id; null when the Card is unknown or changed. */
   planMarkdown(cardId: string): Promise<string | null>;
   /** Put the Card's reply line on the clipboard (main builds it); with openWarp, open Warp too. false = unknown Card, nothing copied. */

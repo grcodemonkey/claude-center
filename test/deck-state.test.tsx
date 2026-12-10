@@ -13,7 +13,7 @@ const plan = (taskId: string, over: Partial<PlanCard> = {}): PlanCard => ({
 });
 const view = (label: string, since: number | null, over: Partial<SessionView> = {}): SessionView => ({
   pid: 1, sessionId: `00000000-0000-4000-8000-00000000000${label.length}`, cwd: "/w", kind: "interactive", status: "idle", statusSince: since,
-  messagingSocketPath: null, label, planPath: "/g.md", gateStop: false, plan: null, lastMessage: null, openDecisions: [], planCards: [], ...over,
+  messagingSocketPath: null, label, planPath: "/g.md", gateStop: false, plan: null, lastMessage: null, openDecisions: [], planCards: [], reportCards: [], ...over,
 });
 
 const now = 100 * 60_000;

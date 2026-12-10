@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "package": "npm run build && electron-builder --mac --dir",
     "capture": "node scripts/capture-inbox.mjs",
+    "icon": "electron scripts/make-icon.mjs",
     "test:integration": "vitest run --config test/integration/vitest.config.ts"
   },
   "dependencies": {

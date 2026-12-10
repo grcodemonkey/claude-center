@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanCard, SessionView } from "../../main/session-types";
 import type { DecisionRequest, TurnAsk } from "../../preload/index.d";
+import { unsentCardCount } from "../../main/card-count";
 import { DecisionCard, type CardStatus } from "./DecisionCard";
 import { Deck } from "./Deck";
 import { buildDeck, deckCards } from "./deck-state";
@@ -136,6 +137,7 @@ export default function App() {
   const openPlanCardText = (id: string) =>
     window.api.planMarkdown(id).then(
       (markdown) => {
+        if (selKeyRef.current !== id) return; // the selection moved while the text loaded
         if (markdown === null) return setPlanStatus((p) => ({ ...p, [id]: { status: "stale", replyText: null } }));
         setPlanText({ key: id, markdown });
         setPlanFor(id);
@@ -143,6 +145,8 @@ export default function App() {
       (e) => console.warn("planMarkdown failed", e),
     );
 
+  const selKeyRef = useRef(selKey);
+  selKeyRef.current = selKey;
   const showPlan = !!sel && planFor === selKey && (sel.card.kind === "gate" || planText?.key === selKey);
   // ↑/↓ move between Cards, except in a text box or in the full plan (where they scroll).
   const nav = useRef({ keys: [] as string[], selKey, showPlan });
@@ -171,6 +175,9 @@ export default function App() {
       else if (st === "unreachable") marks[card.key] = "Not reachable";
     } else if (session && sent[session.sessionId]) marks[card.key] = "Sent";
   }
+  // Same count as the Dock badge: sent and held Plan cards are decided.
+  const decided = new Set([...heldIds, ...Object.entries(planStatus).flatMap(([id, p]) => (p.status === "sent" ? [id] : []))]);
+  const waiting = unsentCardCount(views, decided);
   const back = useCallback(() => {
     backFromPlan.current = true;
     setPlanFor(null);
@@ -184,7 +191,7 @@ export default function App() {
 
   return (
     <div className="app">
-      <Deck deck={deck} selectedKey={selKey} now={now} marks={marks} onSelect={setSelectedKey} />
+      <Deck deck={deck} selectedKey={selKey} now={now} marks={marks} waiting={waiting} onSelect={setSelectedKey} />
       <main>
         {!sel ? (
           <p className="empty">Nothing waits for you.</p>

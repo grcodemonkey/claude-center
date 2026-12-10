@@ -31,9 +31,3 @@ export const deckCards = (d: Deck): { card: DeckCard; session: SessionView | nul
   ...d.groups.flatMap((g) => g.cards.map((card) => ({ card, session: g.session }))),
   ...d.noLive.map((card) => ({ card, session: null })),
 ];
-
-/** Cards of live Sessions (the "Waiting for you" count). */
-export const liveCardCount = (d: Deck): number => d.groups.reduce((n, g) => n + g.cards.length, 0);
-
-/** The grammar line for a go with the Card's own route and model. */
-export const goReplyLine = (taskId: string): string => `go ${taskId}`;

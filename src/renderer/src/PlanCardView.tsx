@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { PlanCard } from "../../main/session-types";
 import type { PlanDecisionRequest } from "../../preload/index.d";
 import { goBlocked, isOverridden, type CardAction, type CardState } from "./decision-state";
-import { goReplyLine } from "./deck-state";
 import { ImageChips, usePastedImages } from "./ImageChips";
 import { PlanMarkdown } from "./PlanView";
 
@@ -64,10 +63,10 @@ function Block({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function ReplyButtons({ text }: { text: string }) {
-  const [note, setNote] = useState("");
+/** The note goes to the Card's one live region (the status line), not to a region of its own. */
+function ReplyButtons({ cardId, onNote }: { cardId: string; onNote: (note: string) => void }) {
   const run = (openWarp: boolean) =>
-    window.api.copyReply(text, openWarp).then(() => setNote("Copied"), (e) => (console.warn("copy failed", e), setNote("Could not copy")));
+    window.api.copyReply(cardId, openWarp).then((ok) => onNote(ok ? "Copied" : "Could not copy"), (e) => (console.warn("copy failed", e), onNote("Could not copy")));
   return (
     <>
       <button type="button" id="copy-reply" onClick={() => void run(false)}>
@@ -76,13 +75,13 @@ function ReplyButtons({ text }: { text: string }) {
       <button type="button" id="copy-reply-warp" onClick={() => void run(true)}>
         Copy reply and open Warp
       </button>
-      <span role="status">{note}</span>
     </>
   );
 }
 
 export function PlanCardView({ card, live, state, dispatch, status, held, replyText, onOpenPlan, onSend }: Props) {
   const textBox = useRef<HTMLTextAreaElement>(null);
+  const [note, setNote] = useState("");
   const pasted = usePastedImages();
   const locked = status === "sent" || status === "unreachable" || status === "pending" || held;
   const blocked = locked || goBlocked(card, state); // a question with no recommended answer needs an Override first
@@ -117,8 +116,8 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
         }
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || inTextField(document.activeElement)) return; // keys never fire while a text box has focus
-      const key = e.key.toLowerCase();
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.isComposing || inTextField(document.activeElement)) return; // keys never fire while a text box has focus
+      const key = e.key; // case-sensitive: Caps Lock gives "G", which is no shortcut
       if (key === "g") k.go();
       else if (key === "o") k.go("opus");
       else if (key === "m") k.go(undefined, "manual");
@@ -209,8 +208,13 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
         {/* Always in the DOM, so a screen reader reads each new status. */}
         <p className="status" role="status">
           {line}
-          {status === "unreachable" && live && replyText && <ReplyButtons text={replyText} />}
+          {note && ` ${note}`}
         </p>
+        {status === "unreachable" && live && replyText && (
+          <div className="buttons">
+            <ReplyButtons cardId={card.id} onNote={setNote} />
+          </div>
+        )}
         {live ? (
           <div className="buttons">
             <KeyButton id="go" label="Go" k="G" onClick={() => go()} disabled={blocked} primary />
@@ -221,7 +225,7 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
           </div>
         ) : (
           <div className="buttons">
-            <ReplyButtons text={goReplyLine(card.taskId)} />
+            <ReplyButtons cardId={card.id} onNote={setNote} />
           </div>
         )}
         {live && reviseOpen && (

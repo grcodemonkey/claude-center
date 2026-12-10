@@ -57,8 +57,8 @@ export interface Api {
   noLiveCards(): Promise<PlanCard[]>;
   /** The Plan file text of a Card, by Card id; null when the Card is unknown or changed. */
   planMarkdown(cardId: string): Promise<string | null>;
-  /** Put the reply line on the clipboard; with openWarp, open Warp too. */
-  copyReply(text: string, openWarp?: boolean): Promise<void>;
+  /** Put the Card's reply line on the clipboard (main builds it); with openWarp, open Warp too. false = unknown Card, nothing copied. */
+  copyReply(cardId: string, openWarp?: boolean): Promise<boolean>;
   send(request: DecisionRequest): Promise<SendResult>;
   ask(request: TurnAsk): Promise<AskResult>;
   copyGoAndOpenWarp(): Promise<void>;

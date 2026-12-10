@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { PlanCard, SessionView } from "../src/main/session-types";
-import { buildDeck, deckCards, goReplyLine } from "../src/renderer/src/deck-state";
+import { buildDeck, deckCards } from "../src/renderer/src/deck-state";
 import { Deck } from "../src/renderer/src/Deck";
 import { initialState } from "../src/renderer/src/decision-state";
 import { HELD_LINE, PlanCardView } from "../src/renderer/src/PlanCardView";
@@ -34,7 +34,7 @@ it("groups Cards by Session, oldest first; a Gate card comes before the Plan car
 
 it("renders group headers with waiting minutes, the No live Session group, and Working lines", () => {
   const html = renderToStaticMarkup(
-    <Deck deck={buildDeck([view("Older", 10 * 60_000, { ...gate, planCards: [plan("X-2")] }), view("Idle", 40 * 60_000)], [plan("X-9")])} selectedKey={null} now={now} marks={{ [plan("X-2").id]: "Sent" }} onSelect={() => {}} />,
+    <Deck deck={buildDeck([view("Older", 10 * 60_000, { ...gate, planCards: [plan("X-2")] }), view("Idle", 40 * 60_000)], [plan("X-9")])} selectedKey={null} now={now} marks={{ [plan("X-2").id]: "Sent" }} waiting={2} onSelect={() => {}} />,
   );
   for (const t of ["WAITING FOR YOU · 2", "Older · waiting 90 min", "No live Session", "WORKING · 1", "idle · 60 min", "X-2 — Task X-2", "Sent"]) expect(html).toContain(t);
 });
@@ -68,4 +68,3 @@ it("a Card with no live Session offers only Copy reply and Open Warp", () => {
   expect(html).not.toContain("Override</button>");
 });
 
-it("builds the go reply line", () => expect(goReplyLine("CLIENTS-101")).toBe("go CLIENTS-101"));

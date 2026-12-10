@@ -1,7 +1,8 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from "electron";
 import { join } from "node:path";
 import { askSession, pruneAttachments, sendForSession, type DecisionRequest, type TurnAsk } from "./decision-sender";
-import { heldCardIds, releaseHeld, sendPlanDecision, type PlanDecisionRequest } from "./card-sender";
+import { unsentCardCount } from "./card-count";
+import { copyLineFor, heldCardIds, releaseHeld, sentCardIds, sendPlanDecision, type PlanDecisionRequest } from "./card-sender";
 import { listNoLiveSessionCards, listSessions, watchSessions } from "./session-reader";
 import { planMarkdownFor } from "./work-list-reader";
 
@@ -45,13 +46,17 @@ app.whenReady().then(() => {
     const views = listSessions();
     return planMarkdownFor([...views.flatMap((v) => v.planCards), ...listNoLiveSessionCards(views)], cardId); // main finds the path; none comes from the renderer
   });
-  ipcMain.handle("reply:copy", async (_e, text: unknown, openWarp: unknown) => {
-    if (typeof text !== "string" || text.length === 0 || text.length > 70_000) throw new Error("bad reply text");
-    clipboard.writeText(text);
+  ipcMain.handle("reply:copy", async (_e, cardId: unknown, openWarp: unknown) => {
+    if (typeof cardId !== "string") throw new Error("bad card id");
+    const views = listSessions();
+    const line = copyLineFor(cardId, views, listNoLiveSessionCards(views)); // main builds the line; the renderer sends only an id
+    if (line === null) return false;
+    clipboard.writeText(line);
     if (openWarp === true) {
       const err = await shell.openPath("/Applications/Warp.app"); // same fixed path as above
       if (err) throw new Error(err);
     }
+    return true;
   });
   ipcMain.handle("session:ask", (_e, req: TurnAsk) => askSession(req, listSessions()));
   // shortcut: fixed Warp path, upgrade to a bundle-id lookup if Warp lives elsewhere.
@@ -63,9 +68,8 @@ app.whenReady().then(() => {
   ipcMain.handle("sessions:list", () => listSessions());
   stopWatching = watchSessions((list) => {
     releaseHeld(list); // send held Wake messages of Sessions that left busy; drop those of gone Cards
-    // Badge = Cards not yet sent: Gate stops + Turn ends + Plan cards of live Sessions, less Plan cards whose Wake message is held (already decided). 0 clears it.
-    const held = new Set(heldCardIds());
-    app.setBadgeCount(list.reduce((n, s) => n + (s.gateStop || s.lastMessage !== null ? 1 : 0) + s.planCards.filter((c) => !held.has(c.id)).length, 0));
+    // Badge = Cards not yet sent (sent and held Plan cards are decided). 0 clears it.
+    app.setBadgeCount(unsentCardCount(list, new Set([...heldCardIds(), ...sentCardIds()])));
     BrowserWindow.getAllWindows().forEach((w) => w.webContents.send("sessions:changed", list));
   });
   createWindow();

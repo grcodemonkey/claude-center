@@ -7,7 +7,7 @@ const api: Api = {
   heldCardIds: () => ipcRenderer.invoke("card:held"),
   noLiveCards: () => ipcRenderer.invoke("card:no-live"),
   planMarkdown: (cardId) => ipcRenderer.invoke("card:plan-markdown", cardId),
-  copyReply: (text, openWarp = false) => ipcRenderer.invoke("reply:copy", text, openWarp),
+  copyReply: (cardId, openWarp = false) => ipcRenderer.invoke("reply:copy", cardId, openWarp),
   ask: (req) => ipcRenderer.invoke("session:ask", req),
   copyGoAndOpenWarp: () => ipcRenderer.invoke("decision:copy-go-open-warp"),
   listSessions: () => ipcRenderer.invoke("sessions:list"),

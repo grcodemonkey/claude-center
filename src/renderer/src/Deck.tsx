@@ -1,5 +1,4 @@
 import type { Deck as DeckData, DeckCard } from "./deck-state";
-import { liveCardCount } from "./deck-state";
 import { minutes } from "./minutes";
 
 const withMin = (text: string, since: number | null, now: number) => {
@@ -13,10 +12,12 @@ type Props = {
   now: number;
   /** A short mark per Card key ("Sent", "Held"); a sent Card stays marked until it leaves the deck. */
   marks: Record<string, string>;
+  /** The "Waiting for you" count (unsentCardCount). */
+  waiting: number;
   onSelect: (key: string) => void;
 };
 
-export function Deck({ deck, selectedKey, now, marks, onSelect }: Props) {
+export function Deck({ deck, selectedKey, now, marks, waiting, onSelect }: Props) {
   const row = (c: DeckCard, label: string | null) => (
     <li key={c.key}>
       <button type="button" className="row" aria-current={c.key === selectedKey ? "true" : undefined} onClick={() => onSelect(c.key)}>
@@ -31,7 +32,7 @@ export function Deck({ deck, selectedKey, now, marks, onSelect }: Props) {
   );
   return (
     <nav className="sidebar" aria-label="Card Deck">
-      <h2 id="waiting-head">WAITING FOR YOU · {liveCardCount(deck)}</h2>
+      <h2 id="waiting-head">WAITING FOR YOU · {waiting}</h2>
       {deck.groups.map((g, i) => {
         const idle = g.session.status === "idle" || g.session.status === "shell";
         const m = minutes(g.session.statusSince, now);

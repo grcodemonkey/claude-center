@@ -55,7 +55,25 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
   background: color-mix(in srgb, #4caf7a 22%, transparent); }
 #open-plan, #back-to-card { flex: none; padding: 6px 12px; border-radius: 6px;
   border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; }
-.actions:empty { display: none; }
+.chip.overridden { background: color-mix(in srgb, #e8a33d 28%, transparent); }
+.override-button { margin-top: 4px; padding: 2px 10px; font-size: 12px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; }
+.override { display: flex; gap: 8px; align-items: center; margin-top: 4px; font-size: 13px; }
+.override input, .text-box textarea { font: inherit; color: inherit; background: Canvas; padding: 4px 8px; border-radius: 6px;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, transparent); }
+.override input { flex: 1; max-width: 360px; }
+
+/* Decision actions */
+.actions { margin-top: 28px; padding-top: 16px; border-top: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+.actions .buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.actions button { padding: 6px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; }
+.actions button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+.actions button:disabled { cursor: default; opacity: .45; }
+.actions kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: 4px; }
+.status { margin: 0 0 12px; min-height: 1.45em; display: flex; gap: 12px; align-items: center; font-weight: 600; }
+.text-box { display: grid; gap: 6px; margin-top: 14px; }
+.text-box label { font-size: 13px; font-weight: 600; }
+.text-box textarea { width: 100%; resize: vertical; }
 .empty { opacity: .6; margin-top: 40vh; text-align: center; }
 
 /* Full plan */

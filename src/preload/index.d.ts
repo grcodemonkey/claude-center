@@ -1,22 +1,21 @@
 import type { SessionView } from "../main/session-types";
 
-export interface DecisionInput {
+// Copies of the types in src/main/decision-sender.ts (that file imports Node, which the web tsconfig cannot read).
+// No planPath or socketPath: main takes both from its own Session view.
+export interface DecisionRequest {
   sessionId: string;
-  planPath: string;
   planSha256: string;
   decision: "go" | "ask" | "modify";
   overrides: { question: string; answer: string }[];
   text: string | null;
-  socketPath: string;
 }
 
-export interface SendResult {
-  status: "sent" | "unreachable";
-  recordPath: string;
-}
+export type SendResult =
+  | { status: "sent" | "unreachable"; recordPath: string }
+  | { status: "not-waiting" | "plan-changed" | "in-flight" };
 
 export interface Api {
-  send(decision: DecisionInput): Promise<SendResult>;
+  send(request: DecisionRequest): Promise<SendResult>;
   copyGoAndOpenWarp(): Promise<void>;
   listSessions(): Promise<SessionView[]>;
   onSessionsChanged(cb: (list: SessionView[]) => void): () => void;

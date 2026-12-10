@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import { beforeAll, expect, it } from "vitest";
-import { sendDecision, wakeMessage, type DecisionInput } from "../src/main/decision-sender";
+import { sendDecision, sendForSession, wakeMessage, type DecisionInput, type DecisionRequest } from "../src/main/decision-sender";
+import type { SessionView } from "../src/main/session-types";
 
 let home = "";
 beforeAll(async () => {
@@ -153,4 +154,128 @@ it("rejects unsafe planPath, socketPath, text, and overrides before any write", 
   ];
   for (const b of bad) await expect(sendDecision(await input(b), dir)).rejects.toThrow();
   expect(await readdir(dir)).toEqual(["regular"]);
+});
+
+it("refuses an oversized override list", async () => {
+  const dir = await tmp();
+  const big = [{ question: "q", answer: "a".repeat(65536) }];
+  await expect(sendDecision(await input({ overrides: big }), dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual([]);
+});
+
+// --- sendForSession: the IPC entry trusts only main's own Session view ---
+
+async function listening(path: string): Promise<{ lines: Promise<string> }> {
+  let data = "";
+  let done!: (s: string) => void;
+  const lines = new Promise<string>((r) => (done = r));
+  await new Promise<void>((up) => {
+    const server = createServer((c) => {
+      c.on("data", (d) => (data += d));
+      c.on("end", () => {
+        server.close();
+        done(data);
+      });
+    }).listen(path, up);
+  });
+  return { lines };
+}
+
+async function view(over: Partial<SessionView> = {}): Promise<SessionView> {
+  const i = await input();
+  return {
+    pid: 1,
+    sessionId: i.sessionId,
+    cwd: "/work/alpha",
+    kind: "interactive",
+    status: "idle",
+    statusSince: null,
+    messagingSocketPath: null,
+    label: "Project Alpha",
+    planPath: i.planPath,
+    gateStop: true,
+    plan: {
+      title: null, summary: null, risks: [], openQuestions: [], recommendations: [], hasFixedSections: true,
+      sha256: i.planSha256, markdown: "plan v1", mtimeMs: 0,
+    },
+    ...over,
+  };
+}
+
+const req = (v: SessionView, over: Partial<DecisionRequest> = {}): DecisionRequest => ({
+  sessionId: v.sessionId,
+  planSha256: v.plan?.sha256 ?? sha("plan v1"),
+  decision: "go",
+  overrides: [],
+  text: null,
+  ...over,
+});
+
+it("sendForSession: not-waiting for an unknown id or a Session with no Gate stop, and writes no file", async () => {
+  const dir = await tmp();
+  const v = await view();
+  expect(await sendForSession(req(v, { sessionId: randomUUID() }), [v], dir)).toEqual({ status: "not-waiting" });
+  const busy = { ...v, gateStop: false, plan: null };
+  expect(await sendForSession(req(v), [busy], dir)).toEqual({ status: "not-waiting" });
+  expect(await readdir(dir)).toEqual([]);
+});
+
+it("sendForSession: plan-changed for a stale hash, and writes no file", async () => {
+  const dir = await tmp();
+  const v = await view();
+  expect(await sendForSession(req(v, { planSha256: "0".repeat(64) }), [v], dir)).toEqual({ status: "plan-changed" });
+  expect(await readdir(dir)).toEqual([]);
+});
+
+it("sendForSession: takes planPath and the socket from the view, never from the request", async () => {
+  const dir = await tmp();
+  const socketPath = join(dir, "s.sock");
+  const { lines } = await listening(socketPath);
+  const v = await view({ messagingSocketPath: socketPath });
+  const evil = { ...req(v), planPath: "/tmp/x.md", socketPath: "/tmp/x.sock" } as DecisionRequest;
+  const res = await sendForSession(evil, [v], dir);
+  expect(res.status).toBe("sent");
+  const recordPath = (res as { recordPath: string }).recordPath;
+  const r = JSON.parse(await readFile(recordPath, "utf8"));
+  expect(r.planPath).toBe(v.planPath);
+  expect(Object.keys(r).sort()).toEqual(["at", "decision", "overrides", "planPath", "planSha256", "sessionId", "text"]);
+  expect(JSON.parse(await lines).message.content).toBe(wakeMessage("go", recordPath, v.planPath));
+});
+
+it("sendForSession: a Session with no Inbox socket gets the record and unreachable", async () => {
+  const dir = await tmp();
+  const v = await view({ messagingSocketPath: null });
+  const res = await sendForSession(req(v, { decision: "ask", text: "why?" }), [v], dir);
+  expect(res.status).toBe("unreachable");
+  const r = JSON.parse(await readFile((res as { recordPath: string }).recordPath, "utf8"));
+  expect(r).toMatchObject({ decision: "ask", text: "why?", sessionId: v.sessionId });
+});
+
+it("sendForSession: a second send for the same Session while the first runs is refused (in-flight)", async () => {
+  const dir = await tmp();
+  const v = await view();
+  const results = await Promise.all([sendForSession(req(v), [v], dir), sendForSession(req(v), [v], dir)]);
+  expect(results.map((r) => r.status).sort()).toEqual(["in-flight", "unreachable"]);
+  expect(await readdir(dir)).toHaveLength(1);
+  // The guard is released after the send ends.
+  expect((await sendForSession(req(v), [v], dir)).status).toBe("unreachable");
+});
+
+it("sendForSession: refuses a go with text or with an unanswered no-recommendation question, and writes no file", async () => {
+  const dir = await tmp();
+  const base = await view();
+  const v = { ...base, plan: { ...base.plan!, openQuestions: [{ question: "Which terms?", recommended: null }] } };
+  await expect(sendForSession(req(v), [v], dir)).rejects.toThrow();
+  await expect(sendForSession(req(v, { overrides: [{ question: "Which terms?", answer: " " }] }), [v], dir)).rejects.toThrow();
+  const answered = [{ question: "Which terms?", answer: "Terms v2" }];
+  await expect(sendForSession(req(v, { overrides: answered, text: "x" }), [v], dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual([]);
+  expect((await sendForSession(req(v, { overrides: answered }), [v], dir)).status).toBe("unreachable");
+});
+
+it("sendForSession: keeps the 64 KB text cap", async () => {
+  const dir = await tmp();
+  const v = await view();
+  await expect(sendForSession(req(v, { decision: "ask", text: "a".repeat(65537) }), [v], dir)).rejects.toThrow();
+  expect(await readdir(dir)).toEqual([]);
 });

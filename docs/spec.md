@@ -60,7 +60,7 @@ Rules:
 4. A Session is a **Gate stop** when all are true:
    - `status` is `idle`;
    - its Gate plan exists;
-   - no human turn in the transcript newer than the plan file matches the gate's approval words;
+   - the plan file is newer than the last typed human turn in the transcript (a Session with no typed turn is not a stop);
    - no `go` Decision record matches the current plan hash.
 5. Session label = the client name. Use `name` from the registry; fall back to the last folder of `cwd`.
 
@@ -219,15 +219,15 @@ The gate files stay in `~/.claude/hooks/`; they are not in this repo.
 ## Code Style
 
 ```ts
-/** A Session is a Gate stop when it is idle and its plan has no approval newer than the plan. */
+/** A Session is a Gate stop when it is idle and its plan is newer than the last typed human turn. */
 export function isGateStop(
   s: Session,
   plan: GatePlan | null,
-  lastHumanApprovalMs: number | null,
+  lastHumanMs: number | null,
   records: DecisionRecord[],
 ): boolean {
   if (s.status !== "idle" || !plan) return false;
-  if (lastHumanApprovalMs !== null && lastHumanApprovalMs >= plan.mtimeMs) return false;
+  if (lastHumanMs === null || plan.mtimeMs <= lastHumanMs) return false;
   return !records.some((r) => r.decision === "go" && r.planSha256 === plan.sha256);
 }
 ```

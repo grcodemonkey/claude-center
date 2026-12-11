@@ -19,7 +19,7 @@ Use these terms in code, specs, commits, and chat. Do not use the synonyms in th
 | **Open question** | A question inside a Card that has a recommended answer: in a Gate plan, a Plan card, or a Decisions block. | issue, TODO |
 | **Override** | Jeremy's own answer to one Open question, in place of the recommended answer. | edit, change |
 | **Decision** | Jeremy's answer to one Card, such as `go`, `modify`, `revise`, `skip`, or `post`. | response, reply |
-| **Decision record** | A JSON file that the app writes for each Decision that approves something, in a directory that Claude must not write to. The plan gate and the /work-list skill read it. | token, flag file |
+| **Decision record** | A JSON file that the app writes for each Decision that approves something, in a directory that Claude must not write to. The plan gate, the /work-list skill, and a Session that gets Block card answers read it. | token, flag file |
 | **Inbox socket** | The Unix socket of a Session (`messagingSocketPath`). The app sends a Wake message to it. | channel, pipe |
 | **Wake message** | The one-line message that the app sends through the Inbox socket. It holds the Decision as the skill's own reply line (for example `go CLIENTS-101 opus`) and the path of its Decision record. | prompt, command |
 | **Context tail** | All assistant text of a Session since Jeremy's last typed turn (a Wake message is not typed), oldest first; the end is kept when it is long. One key (L) or the Context button away on each Card. | transcript view |

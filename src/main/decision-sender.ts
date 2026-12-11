@@ -293,12 +293,38 @@ export function blockLines(decisions: { id: string; question: string }[], answer
   });
 }
 
-/** Spec `decision-sender`: one line, then a numbered line per Open decision, then the image line. Pure. */
-export const blockWakeMessage = (lines: { question: string; answer: string }[], images: string[] = []): string =>
-  `Claude Center: Jeremy answered your open decisions.${lines.map((l, n) => `\n${n + 1}. ${l.question} → ${l.answer}`).join("")}${images.length ? "\n" + imageSentence(images).trim() : ""}`;
+/** Spec `decision-sender`: one line, then a numbered line per Open decision, then the record line, then the image line. Pure. */
+export const blockWakeMessage = (lines: { question: string; answer: string }[], images: string[] = [], recordPath?: string): string =>
+  `Claude Center: Jeremy answered your open decisions.${lines.map((l, n) => `\n${n + 1}. ${l.question} → ${l.answer}`).join("")}` +
+  `${recordPath ? `\nDecision record: ${recordPath}` : ""}${images.length ? "\n" + imageSentence(images).trim() : ""}`;
 
-/** The IPC entry for a Block card. No Decision record. Same guards as askSession. */
-export async function answerBlock(req: BlockAnswers, views: SessionView[], attachmentsDir: string = defaultAttachmentsDir()): Promise<BlockResult> {
+/** Field names match the `block` mode of ~/.claude/hooks/decision-record-check.mjs. Do not rename them. */
+export interface BlockRecord {
+  kind: "block";
+  sessionId: string;
+  cardId: string;
+  lines: { question: string; answer: string }[];
+  images: string[];
+  at: string;
+}
+
+/** `block-` prefix: the Gate stop reader reads `<sessionId>-*` and the work-list check reads `wl-*`, so neither sees it. Temp file + rename. */
+export async function writeBlockRecord(dir: string, record: BlockRecord): Promise<string> {
+  if (!UUID.test(record.sessionId)) throw new Error("sessionId must be a UUID");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `block-${record.sessionId}-${Date.now()}.json`);
+  await writeFile(`${path}.tmp`, JSON.stringify(record, null, 2), { mode: 0o600 });
+  await rename(`${path}.tmp`, path);
+  return path;
+}
+
+/** The IPC entry for a Block card. Writes a block Decision record, then the Wake message names it. Same guards as askSession. */
+export async function answerBlock(
+  req: BlockAnswers,
+  views: SessionView[],
+  attachmentsDir: string = defaultAttachmentsDir(),
+  decisionsDir: string = defaultDecisionsDir(),
+): Promise<BlockResult> {
   if (typeof req?.sessionId !== "string" || !UUID.test(req.sessionId)) throw new Error("sessionId must be a UUID");
   const images = validateImages(req.images);
   const view = views.find((v) => v.sessionId === req.sessionId);
@@ -311,8 +337,10 @@ export async function answerBlock(req: BlockAnswers, views: SessionView[], attac
     if (view.messagingSocketPath === null) return { status: "unreachable" };
     validateSocket(view.messagingSocketPath);
     const paths = await writeAttachments(attachmentsDir, view.sessionId, images);
-    const status = await sendWake(view.messagingSocketPath, blockWakeMessage(lines, paths));
-    if (status === "unreachable") await Promise.all(paths.map((p) => unlink(p).catch((e) => console.warn("delete attachment failed", p, e))));
+    const record = await writeBlockRecord(decisionsDir, { kind: "block", sessionId: view.sessionId, cardId: req.cardId, lines, images: paths, at: new Date().toISOString() });
+    const status = await sendWake(view.messagingSocketPath, blockWakeMessage(lines, paths, record));
+    // Not delivered: drop the record too, so a later Wake message cannot pick up answers Jeremy never saw arrive.
+    if (status === "unreachable") await Promise.all([...paths, record].map((p) => unlink(p).catch((e) => console.warn("delete after unreachable failed", p, e))));
     return { status };
   } finally {
     inFlight.delete(view.sessionId);

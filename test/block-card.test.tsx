@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -57,13 +57,21 @@ it("sends one Wake line from the view's questions, and refuses a stale or unknow
   const cardId = blockCardId(ds)!;
   expect(cardId).toBe(`block:${SID}:m1`);
   const answers = [{ decisionId: ds[0].id, answer: "no" }, { decisionId: ds[1].id, answer: "15 minutes" }];
-  expect(await answerBlock({ sessionId: SID, cardId: "block:other", answers }, [v])).toEqual({ status: "stale" });
   expect(await answerBlock({ sessionId: SID, cardId, answers }, [view({ openDecisions: [], messagingSocketPath: sock })])).toEqual({ status: "not-waiting" });
-  expect(await answerBlock({ sessionId: SID, cardId, answers, ...{ question: "evil" } }, [v], dir)).toEqual({ status: "sent" });
+  const decisions = join(dir, "decisions");
+  expect(await answerBlock({ sessionId: SID, cardId: "block:other", answers }, [v], dir, decisions)).toEqual({ status: "stale" });
+  expect(existsSync(decisions)).toBe(false); // a refused card writes no record
+  expect(await answerBlock({ sessionId: SID, cardId, answers, ...{ question: "evil" } }, [v], dir, decisions)).toEqual({ status: "sent" });
   await new Promise((r) => setTimeout(r, 100));
   server.close();
-  expect(JSON.parse(data).message.content).toBe("Claude Center: Jeremy answered your open decisions.\n1. Remove the file store now? → no\n2. Which TTL? → 15 minutes");
-  expect(await answerBlock({ sessionId: SID, cardId, answers }, [view()])).toEqual({ status: "unreachable" });
+  const [name] = readdirSync(decisions);
+  expect(name).toMatch(new RegExp(`^block-${SID}-\\d+\\.json$`));
+  const record = JSON.parse(readFileSync(join(decisions, name), "utf8"));
+  expect(record).toMatchObject({ kind: "block", sessionId: SID, cardId, images: [], lines: [{ question: "Remove the file store now?", answer: "no" }, { question: "Which TTL?", answer: "15 minutes" }] });
+  expect(JSON.parse(data).message.content).toBe(
+    `Claude Center: Jeremy answered your open decisions.\n1. Remove the file store now? → no\n2. Which TTL? → 15 minutes\nDecision record: ${join(decisions, name)}`,
+  );
+  expect(await answerBlock({ sessionId: SID, cardId, answers }, [view()], dir, decisions)).toEqual({ status: "unreachable" });
 });
 
 it("picks the current line, options by number, and knows when every line has an answer", () => {

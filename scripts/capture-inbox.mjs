@@ -480,15 +480,19 @@ try {
     await page.locator(".card .status", { hasText: "Sent" }).waitFor();
     for (let i = 0; i < 20 && iotaIn.lines.length === 0; i++) await page.waitForTimeout(100);
     assert.equal(iotaIn.lines.length, 1, "one Wake line for the Block card");
+    assert.equal(records(iota).length, 0, "a Block card writes no Gate record");
+    const blockRecs = readdirSync(decisionsDir).filter((n) => n.startsWith(`block-${iota.sessionId}-`) && n.endsWith(".json"));
+    assert.equal(blockRecs.length, 1, "a Block card writes one block Decision record");
+    const blockRec = JSON.parse(readFileSync(join(decisionsDir, blockRecs[0]), "utf8"));
+    assert.deepEqual(blockRec.lines, [{ question: "Remove the file store now?", answer: "yes" }, { question: "Keep the old cookie name?", answer: "rename" }]);
     // copy of blockWakeMessage(...) in src/main/decision-sender.ts
     assert.deepEqual(JSON.parse(iotaIn.lines[0]), {
       type: "user",
       message: {
         role: "user",
-        content: "Claude Center: Jeremy answered your open decisions.\n1. Remove the file store now? → yes\n2. Keep the old cookie name? → rename",
+        content: `Claude Center: Jeremy answered your open decisions.\n1. Remove the file store now? → yes\n2. Keep the old cookie name? → rename\nDecision record: ${join(decisionsDir, blockRecs[0])}`,
       },
     });
-    assert.equal(records(iota).length, 0, "a Block card writes no Decision record");
     assert.ok(await page.locator("#ask").isDisabled(), "the Block card locks after Sent");
     writeFileSync(join(opt.out, "block-wake-line.txt"), iotaIn.lines[0] + "\n");
     await page.locator(".card").screenshot({ path: shot("21-block-card-sent-after") });

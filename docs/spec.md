@@ -207,6 +207,25 @@ Work-list record (file `wl-<list>-<ID>-<epoch ms>.json`):
 card Decision, so the skill can trust each one. `answers` holds every Open question answer, including
 the accepted recommended ones.
 
+Block record (file `block-<sessionId>-<epoch ms>.json`), written for every Block card send, before the
+Wake message; deleted again when the Session is not reachable:
+
+```json
+{
+  "kind": "block",
+  "sessionId": "00000000-0000-4000-8000-000000000000",
+  "cardId": "block:<sessionId>:<message uuid>",
+  "lines": [{ "question": "Close PR 19 first?", "answer": "yes" }],
+  "images": [],
+  "at": "2026-12-10T15:04:05.000Z"
+}
+```
+
+`node ~/.claude/hooks/decision-record-check.mjs block <sessionId>` prints the newest block record whose
+message is in the Session's transcript after its last typed human turn, and that was made after that
+message. A rule in `~/.claude/CLAUDE.md` tells the Session to run it, compare the questions with its last
+Decisions block, and only then treat the answers as typed. The plan gate does not read block records.
+
 Gate rule (`plan-gate.mjs`, unchanged): allow when a record without `kind` has `decision: "go"`, the
 same `sessionId`, the same `planPath`, and a `planSha256` equal to the hash of the plan file now.
 
@@ -242,7 +261,7 @@ sees what Jeremy decided:
 | Plan card | `go CLIENTS-101` · `go CLIENTS-101 opus` · `go CLIENTS-101 manual` · `revise CLIENTS-101: <note>` · `skip CLIENTS-101` · many: `go CLIENTS-101, CLIENTS-103` |
 | Report card | `post CLIENTS-101` · `post CLIENTS-101: <edits>` · `fix PR CLIENTS-101: <note>` |
 | Gate card | `Claude Center: Decision record <path> holds Jeremy's go for <planPath>. Read it, apply any overrides, and continue the plan.` (Modify and Ask as in v1) |
-| Block card | `Claude Center: Jeremy answered your open decisions.` then one numbered line per Open question |
+| Block card | `Claude Center: Jeremy answered your open decisions.` then one numbered line per Open question, then `Decision record: <path>` |
 
 Plan and Report card lines end with: ` — Claude Center: Decision record <path>.` Open question
 answers follow on numbered lines. With images: `It has N image(s) from Jeremy: <paths>. Read each one.`

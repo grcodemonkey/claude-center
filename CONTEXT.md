@@ -22,5 +22,5 @@ Use these terms in code, specs, commits, and chat. Do not use the synonyms in th
 | **Decision record** | A JSON file that the app writes for each Decision that approves something, in a directory that Claude must not write to. The plan gate and the /work-list skill read it. | token, flag file |
 | **Inbox socket** | The Unix socket of a Session (`messagingSocketPath`). The app sends a Wake message to it. | channel, pipe |
 | **Wake message** | The one-line message that the app sends through the Inbox socket. It holds the Decision as the skill's own reply line (for example `go CLIENTS-101 opus`) and the path of its Decision record. | prompt, command |
-| **Context tail** | The end of a Session's last assistant message, one key away on each Card. | transcript view |
+| **Context tail** | All assistant text of a Session since Jeremy's last typed turn (a Wake message is not typed), oldest first; the end is kept when it is long. One key (L) or the Context button away on each Card. | transcript view |
 | **Attachment** | An image that Jeremy pastes into an Override, Ask, Modify, or Revise text box. The app saves it in `~/.claude-center/attachments/`; the Wake message lists its path. | upload, screenshot file |

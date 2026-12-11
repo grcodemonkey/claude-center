@@ -262,7 +262,7 @@ answers follow on numbered lines. With images: `It has N image(s) from Jeremy: <
   Overrides) · **⌘⇧M** Modify · **⌘⇧A** Ask.
 - Keys, Block card: per line **⏎** accept, **⌘1…⌘9** option, **⌘⇧O** Override; the Card sends when
   every line has an answer.
-- All Cards: **↑/↓** move, **L** Context tail (the end of the Session's last message), **⌘⇧P** full
+- All Cards: **↑/↓** move, **L** Context tail (all assistant text since the last typed turn, also a Context button), **⌘⇧P** full
   plan or card file, **Esc** closes a text box.
 - Text boxes take pasted PNG and JPEG images (chips with thumbnail and remove button).
 - No notifications (BlackFlare sends them). App badge = the number of Cards not yet sent.

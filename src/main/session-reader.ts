@@ -96,7 +96,9 @@ export function readLastHumanTurn(path: string): LastHuman | null {
 
 const TAIL_BYTES = 256 * 1024;
 const MESSAGE_CAP = 16 * 1024;
-type LastMessage = { text: string; uuid: string };
+const TAIL_CAP = 64 * 1024;
+/** text and uuid: the last message. since: every assistant text after the last typed human turn, oldest first. */
+type LastMessage = { text: string; uuid: string; since: string[] };
 const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: LastMessage | null }>();
 
 /**
@@ -105,20 +107,25 @@ const lastTextCache = new Map<string, { mtimeMs: number; size: number; result: L
  * Reads only the file tail, cached by mtime + size like readLastHumanTurn.
  * shortcut: a final message line longer than 256 KB reads as null; read a bigger tail if that shows up.
  */
-function keepEnd(t: string): string {
+function keepEnd(t: string, cap = MESSAGE_CAP): string {
   const b = Buffer.from(t);
-  if (b.length <= MESSAGE_CAP) return t;
-  let i = b.length - MESSAGE_CAP;
+  if (b.length <= cap) return t;
+  let i = b.length - cap;
   while (i < b.length && (b[i] & 0xc0) === 0x80) i++; // skip UTF-8 continuation bytes: start on a whole character
   return "…" + b.subarray(i).toString("utf8");
 }
 
-export function readLastAssistantText(path: string): string | null {
+/**
+ * Context tail: every assistant text since the last typed human turn (a Wake message is not typed), oldest first, with a
+ * rule between messages. Over 64 KB, the end is kept.
+ * shortcut: only the last 256 KB of the transcript is read, so an older message behind big tool output is dropped.
+ */
+export function readContextTail(path: string): string | null {
   const m = readLastAssistantMessage(path);
-  return m && keepEnd(m.text);
+  return m && keepEnd(m.since.join("\n\n---\n\n"), TAIL_CAP);
 }
 
-/** Like readLastAssistantText, but the full text (the Decisions block parser needs whole code fences) and the record uuid. */
+/** The last assistant message: the full text (the Decisions block parser needs whole code fences) and the record uuid. */
 export function readLastAssistantMessage(path: string): LastMessage | null {
   let fd: number | undefined;
   try {
@@ -132,7 +139,8 @@ export function readLastAssistantMessage(path: string): LastMessage | null {
     const lines = buf.toString("utf8").split("\n");
     if (len < st.size) lines.shift(); // the tail starts mid-line
     let result: LastMessage | null = null;
-    for (let i = lines.length - 1; i >= 0 && result === null; i--) {
+    const since: string[] = [];
+    for (let i = lines.length - 1; i >= 0; i--) {
       let rec;
       try {
         rec = JSON.parse(lines[i]);
@@ -145,7 +153,9 @@ export function readLastAssistantMessage(path: string): LastMessage | null {
       const c = rec.message?.content;
       const texts: string[] = typeof c === "string" ? [c] : Array.isArray(c) ? c.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text) : [];
       const t = texts.join("\n\n").trim();
-      if (t) result = { text: t, uuid: typeof rec.uuid === "string" ? rec.uuid : "" };
+      if (!t) continue;
+      since.unshift(t);
+      result ??= { text: t, uuid: typeof rec.uuid === "string" ? rec.uuid : "", since };
     }
     lastTextCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, result });
     return result;
@@ -249,7 +259,7 @@ export function listSessions(home = homedir()): SessionView[] {
 export function contextTailFor(sessionId: unknown, views: SessionView[], home = homedir()): string | null {
   const v = typeof sessionId === "string" ? views.find((x) => x.sessionId === sessionId) : undefined;
   if (!v || !(v.gateStop || v.openDecisions.length || v.planCards.length || v.reportCards.length)) return null;
-  return readLastAssistantText(transcriptPath(v.cwd, v.sessionId, home));
+  return readContextTail(transcriptPath(v.cwd, v.sessionId, home));
 }
 
 export function watchSessions(onChange: (list: SessionView[]) => void, home = homedir()): () => void {

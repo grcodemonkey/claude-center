@@ -69,6 +69,7 @@ button.row:hover { background: color-mix(in srgb, CanvasText 7%, transparent); }
 .actions button { padding: 6px 12px; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); background: Canvas; }
 .actions button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
 .actions button:disabled { cursor: default; opacity: .45; }
+.actions.context-key { margin-top: 12px; padding-top: 0; border-top: none; }
 .actions kbd, .block-lines kbd { font: inherit; font-size: 11px; opacity: .7; margin-left: 4px; }
 .status { margin: 0 0 12px; min-height: 1.45em; display: flex; gap: 12px; align-items: center; font-weight: 600; }
 .text-box { display: grid; gap: 6px; margin-top: 14px; }

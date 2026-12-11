@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gatePlanPath, listSessions, readLastAssistantText, transcriptPath } from "../src/main/session-reader";
+import { gatePlanPath, listSessions, readContextTail, transcriptPath } from "../src/main/session-reader";
 
 const CWD = "/work/proj";
 const SID = "sess-1";
@@ -129,22 +129,22 @@ describe("lastMessage", () => {
     expect(v.gateStop).toBe(true);
     expect(v.lastMessage).toBeNull();
   });
-  it("a missing file gives null", () => expect(readLastAssistantText("/nonexistent/t.jsonl")).toBeNull());
-  it("a tail that starts mid-line is safe, and the text is capped at 16 KB", () => {
+  it("a missing file gives null", () => expect(readContextTail("/nonexistent/t.jsonl")).toBeNull());
+  it("a tail that starts mid-line is safe, and the Context tail is capped at 64 KB", () => {
     const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
     const big = said("x".repeat(300 * 1024)); // longer than the tail: its cut line is dropped
-    writeFileSync(p, [JSON.stringify(big), JSON.stringify(said("é".repeat(20000)))].join("\n"));
-    const t = readLastAssistantText(p)!;
+    writeFileSync(p, [JSON.stringify(big), JSON.stringify(said("é".repeat(40000)))].join("\n"));
+    const t = readContextTail(p)!;
     expect(t.startsWith("…é")).toBe(true); // the end is kept, cut on a character boundary
     expect(t).not.toContain("\uFFFD");
-    expect(Buffer.byteLength(t)).toBeLessThanOrEqual(16 * 1024 + 3);
+    expect(Buffer.byteLength(t)).toBeLessThanOrEqual(64 * 1024 + 3);
     writeFileSync(p, JSON.stringify(big) + "\n" + JSON.stringify(toolOnly));
-    expect(readLastAssistantText(p)).toBeNull(); // shortcut: a final message over 256 KB reads as null
+    expect(readContextTail(p)).toBeNull(); // shortcut: a final message over 256 KB reads as null
   });
   it("a long message keeps its last line", () => {
     const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
-    writeFileSync(p, JSON.stringify(said("intro\n".repeat(5000) + "Should I remove the file store now?")));
-    const t = readLastAssistantText(p)!;
+    writeFileSync(p, JSON.stringify(said("intro\n".repeat(15000) + "Should I remove the file store now?")));
+    const t = readContextTail(p)!;
     expect(t.startsWith("…")).toBe(true);
     expect(t.endsWith("Should I remove the file store now?")).toBe(true);
   });
@@ -152,6 +152,14 @@ describe("lastMessage", () => {
     const human = { type: "user", origin: { kind: "human" }, message: { content: "next task" } };
     expect(turnEnd([said("old reply" + D), human, toolOnly]).lastMessage).toBeNull();
     expect(turnEnd([said("old reply" + D), human, said("new reply" + D)]).lastMessage).toBe("new reply" + D);
+  });
+  it("the Context tail shows every message since the typed turn, oldest first, with a rule between", () => {
+    const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
+    const human = { type: "user", origin: { kind: "human" }, message: { content: "next task" } };
+    const peer = { type: "user", message: { content: "Wake message" } }; // not typed: does not cut the tail
+    writeFileSync(p, [said("old reply"), human, said("draft comment"), toolOnly, peer, said("post it?")].map((r) => JSON.stringify(r)).join("\n"));
+    expect(readContextTail(p)).toBe("draft comment\n\n---\n\npost it?");
+    expect(turnEnd([said("old reply" + D), human, said("draft"), said("last" + D)]).lastMessage).toBe("last" + D); // the Card still reads only the last message
   });
   it("skips an API error record", () =>
     expect(turnEnd([said("real reply" + D), said("API Error: overloaded", { isApiErrorMessage: true })]).lastMessage).toBe("real reply" + D));
@@ -182,8 +190,8 @@ describe("lastMessage", () => {
   it("a file that shrinks is read again, not served from the cache", () => {
     const p = join(mkdtempSync(join(tmpdir(), "lm-")), "t.jsonl");
     writeFileSync(p, JSON.stringify(said("a long first reply")));
-    expect(readLastAssistantText(p)).toBe("a long first reply");
+    expect(readContextTail(p)).toBe("a long first reply");
     writeFileSync(p, JSON.stringify(said("short")));
-    expect(readLastAssistantText(p)).toBe("short");
+    expect(readContextTail(p)).toBe("short");
   });
 });

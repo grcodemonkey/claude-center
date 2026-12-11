@@ -9,7 +9,7 @@ import { DecisionCard, type CardStatus } from "./DecisionCard";
 import { Deck } from "./Deck";
 import { buildDeck, deckCards } from "./deck-state";
 import { initialState, readImages, reducer, snapshotStays, type CardAction, type CardState } from "./decision-state";
-import { PlanCardView, type PlanSend, type PlanStatus } from "./PlanCardView";
+import { KeyButton, PlanCardView, type PlanSend, type PlanStatus } from "./PlanCardView";
 import { PlanView } from "./PlanView";
 import { ReportCardView, type ReportSend } from "./ReportCardView";
 
@@ -373,6 +373,11 @@ export default function App() {
               null
             }
           />
+        )}
+        {sel?.session && !showPlan && !(tail && tail.key === selKey) && (
+          <footer className="actions context-key">
+            <KeyButton id="open-context" label="Context" k="L" onClick={openContext} disabled={false} />
+          </footer>
         )}
       </main>
     </div>

@@ -23,8 +23,6 @@ export type PlanSend = Pick<PlanDecisionRequest, "action" | "model" | "text"> & 
 
 type Props = {
   card: PlanCard;
-  /** false = the Card is under "No live Session": it only offers Copy reply. */
-  live: boolean;
   state: CardState;
   dispatch: (a: CardAction) => void;
   status: PlanStatus | null;
@@ -83,7 +81,7 @@ export function ReplyButtons({ cardId, onNote }: { cardId: string; onNote: (note
   );
 }
 
-export function PlanCardView({ card, live, state, dispatch, status, held, replyText, selection, note: selNote, onOpenPlan, onSend }: Props) {
+export function PlanCardView({ card, state, dispatch, status, held, replyText, selection, note: selNote, onOpenPlan, onSend }: Props) {
   const textBox = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const pasted = usePastedImages();
@@ -112,7 +110,6 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
     keys.current = { go, skip, openRevise, sendRevise, close: () => dispatch({ type: "close" }) };
   });
   useEffect(() => {
-    if (!live) return;
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       if (e.defaultPrevented || e.repeat) return; // a held key must not send twice
@@ -136,7 +133,7 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [live]);
+  }, []);
 
   const line = held ? HELD_LINE : status && PLAN_STATUS_LINE[status];
   return (
@@ -186,7 +183,7 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
                     {isOverridden(state, i) ? <span className="chip overridden">Overridden</span> : <span className="chip">Accepted</span>}
                   </p>
                 )}
-                {!live ? null : i in state.overrides ? (
+                {i in state.overrides ? (
                   <label className="override">
                     Your answer
                     <input
@@ -219,25 +216,19 @@ export function PlanCardView({ card, live, state, dispatch, status, held, replyT
           {note && ` ${note}`}
           {selNote && ` ${selNote}`}
         </p>
-        {status === "unreachable" && live && replyText && (
+        {status === "unreachable" && replyText && (
           <div className="buttons">
             <ReplyButtons cardId={card.id} onNote={setNote} />
           </div>
         )}
-        {live ? (
-          <div className="buttons">
-            <KeyButton id="go" label={multi ? `Go ${selection!.count} selected` : "Go"} k="G" onClick={() => go()} disabled={multi ? false : blocked} primary />
-            <KeyButton id="go-opus" label="Go with opus" k="O" onClick={() => go("opus")} disabled={blocked} />
-            <KeyButton id="go-manual" label="Go manual" k="M" onClick={() => go(undefined, "manual")} disabled={blocked} />
-            <KeyButton id="revise" label="Revise" k="R" onClick={() => openRevise()} disabled={locked} />
-            <KeyButton id="skip" label="Skip" k="X" onClick={() => skip()} disabled={locked} />
-          </div>
-        ) : (
-          <div className="buttons">
-            <ReplyButtons cardId={card.id} onNote={setNote} />
-          </div>
-        )}
-        {live && reviseOpen && (
+        <div className="buttons">
+          <KeyButton id="go" label={multi ? `Go ${selection!.count} selected` : "Go"} k="G" onClick={() => go()} disabled={multi ? false : blocked} primary />
+          <KeyButton id="go-opus" label="Go with opus" k="O" onClick={() => go("opus")} disabled={blocked} />
+          <KeyButton id="go-manual" label="Go manual" k="M" onClick={() => go(undefined, "manual")} disabled={blocked} />
+          <KeyButton id="revise" label="Revise" k="R" onClick={() => openRevise()} disabled={locked} />
+          <KeyButton id="skip" label="Skip" k="X" onClick={() => skip()} disabled={locked} />
+        </div>
+        {reviseOpen && (
           <div className="text-box">
             <label htmlFor="revise-text">Your changes to the plan</label>
             <textarea

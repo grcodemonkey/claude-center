@@ -6,7 +6,7 @@ import {
   defaultAttachmentsDir, defaultDecisionsDir, imageSentence, inFlight, sendWake, UUID, validateImages, validateSocket, writeAttachments,
   type ImageInput,
 } from "./decision-sender";
-import { isReportCard, type PlanCard, type ReportCard, type SessionView } from "./session-types";
+import type { PlanCard, SessionView } from "./session-types";
 
 export const MODELS = ["sonnet", "opus", "fable"] as const;
 export type Model = (typeof MODELS)[number];
@@ -103,9 +103,7 @@ export const sentCardIds = (): string[] => [...sentIds];
 const unreachableReplies = new Map<string, string>();
 
 /** The one line "Copy reply" may put on the clipboard for a Card; null for an unknown Card. Pure. */
-export function copyLineFor(cardId: string, views: SessionView[], noLive: (PlanCard | ReportCard)[], replies: ReadonlyMap<string, string> = unreachableReplies): string | null {
-  const none = noLive.find((c) => c.id === cardId);
-  if (none) return isReportCard(none) ? `post ${none.taskId}` : `go ${none.taskId}`;
+export function copyLineFor(cardId: string, views: SessionView[], replies: ReadonlyMap<string, string> = unreachableReplies): string | null {
   return views.some((v) => [...v.planCards, ...v.reportCards].some((c) => c.id === cardId)) ? (replies.get(cardId) ?? null) : null;
 }
 

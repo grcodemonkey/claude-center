@@ -24,24 +24,23 @@ it("groups Cards by Session, oldest first; a Gate card comes before the Plan car
   const b = view("Older", 10 * 60_000, { ...gate, planCards: [plan("X-2"), plan("X-3")] });
   const busy = view("Busy", 5 * 60_000, { status: "busy", planCards: [plan("X-4")] });
   const w = view("Idle", 1);
-  const deck = buildDeck([a, busy, b, w], [plan("X-9")]);
+  const deck = buildDeck([a, busy, b, w]);
   expect(deck.groups.map((g) => g.session.label)).toEqual(["Older", "Newer", "Busy"]); // a busy Session has no waiting time: last
   expect(deck.groups[0].cards.map((c) => c.title)).toEqual(["Plan gate", "X-2 — Task X-2", "X-3 — Task X-3"]);
   expect(deck.working.map((s) => s.label)).toEqual(["Idle"]);
-  expect(deckCards(deck).map((c) => c.card.title).at(-1)).toBe("X-9 — Task X-9");
-  expect(deckCards(deck).at(-1)!.session).toBeNull();
+  expect(deckCards(deck).map((c) => c.card.title).at(-1)).toBe("X-4 — Task X-4");
 });
 
-it("renders group headers with waiting minutes, the No live Session group, and Working lines", () => {
+it("renders group headers with waiting minutes and Working lines", () => {
   const html = renderToStaticMarkup(
-    <Deck deck={buildDeck([view("Older", 10 * 60_000, { ...gate, planCards: [plan("X-2")] }), view("Idle", 40 * 60_000)], [plan("X-9")])} selectedKey={null} now={now} marks={{ [plan("X-2").id]: "Sent" }} waiting={2} onSelect={() => {}} />,
+    <Deck deck={buildDeck([view("Older", 10 * 60_000, { ...gate, planCards: [plan("X-2")] }), view("Idle", 40 * 60_000)])} selectedKey={null} now={now} marks={{ [plan("X-2").id]: "Sent" }} waiting={2} onSelect={() => {}} />,
   );
-  for (const t of ["WAITING FOR YOU · 2", "Older · waiting 90 min", "No live Session", "WORKING · 1", "idle · 60 min", "X-2 — Task X-2", "Sent"]) expect(html).toContain(t);
+  for (const t of ["WAITING FOR YOU · 2", "Older · waiting 90 min", "WORKING · 1", "idle · 60 min", "X-2 — Task X-2", "Sent"]) expect(html).toContain(t);
 });
 
 const cardHtml = (over: Partial<Parameters<typeof PlanCardView>[0]> = {}) =>
   renderToStaticMarkup(
-    <PlanCardView card={plan("X-1")} live state={initialState} dispatch={() => {}} status={null} held={false} replyText={null} onOpenPlan={() => {}} onSend={() => {}} {...over} />,
+    <PlanCardView card={plan("X-1")} state={initialState} dispatch={() => {}} status={null} held={false} replyText={null} onOpenPlan={() => {}} onSend={() => {}} {...over} />,
   );
 
 it("shows the Plan card sections and key buttons with aria-keyshortcuts", () => {
@@ -59,12 +58,3 @@ it("shows the status lines and locks a sent Card", () => {
   expect(un).toContain("Copy reply");
   expect(cardHtml({ card: plan("X-1", { openQuestions: [] }), status: "sent" }).match(/<button[^>]*id="skip"[^>]*>/)![0]).toContain("disabled");
 });
-
-it("a Card with no live Session offers only Copy reply and Open Warp", () => {
-  const html = cardHtml({ live: false });
-  expect(html).toContain("Copy reply");
-  expect(html).toContain("Copy reply and open Warp");
-  expect(html).not.toContain('id="go"');
-  expect(html).not.toContain("Override</button>");
-});
-

@@ -20,12 +20,12 @@ type Props = {
 };
 
 export function Deck({ deck, selectedKey, now, marks, waiting, onSelect, picked = [] }: Props) {
-  const row = (c: DeckCard, label: string | null) => (
+  const row = (c: DeckCard, label: string) => (
     <li key={c.key}>
       <button type="button" className={picked.includes(c.key) ? "row picked" : "row"} aria-current={c.key === selectedKey ? "true" : undefined} onClick={() => onSelect(c.key)}>
         <span className="dot waiting" aria-hidden="true" />
         <span className="row-label">
-          {label && <span className="visually-hidden">{label}: </span>}
+          <span className="visually-hidden">{label}: </span>
           {c.title}
         </span>
         {picked.includes(c.key) && (
@@ -53,12 +53,6 @@ export function Deck({ deck, selectedKey, now, marks, waiting, onSelect, picked 
           </section>
         );
       })}
-      {deck.noLive.length > 0 && (
-        <section aria-labelledby="no-live-head">
-          <h3 id="no-live-head" className="group-head">No live Session</h3>
-          <ul>{deck.noLive.map((c) => row(c, null))}</ul>
-        </section>
-      )}
       <h2 id="working-head">WORKING · {deck.working.length}</h2>
       {/* No Card for these Sessions, so they are not selectable. */}
       <ul aria-labelledby="working-head">

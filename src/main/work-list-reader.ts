@@ -152,10 +152,6 @@ export const planCardsFor = (lists: WorkList[], sessionId: string): PlanCard[] =
 export const reportCardsFor = (lists: WorkList[], sessionId: string): ReportCard[] =>
   lists.filter((l) => l.sessionId === sessionId).flatMap((l) => l.reportCards);
 
-/** Plan and Report cards for "No live Session": no `Session:` line, or a Session that is not in `liveIds`. */
-export const noLiveSessionCards = (lists: WorkList[], liveIds: Set<string>): (PlanCard | ReportCard)[] =>
-  lists.filter((l) => !l.sessionId || !liveIds.has(l.sessionId)).flatMap((l) => [...l.planCards, ...l.reportCards]);
-
 /** The Plan file text of one Card, found by Card id in main's own list. Null when the id is unknown or the file changed since (stale). */
 export function planMarkdownFor(cards: PlanCard[], cardId: string): string | null {
   const card = cards.find((c) => c.id === cardId);

@@ -280,15 +280,13 @@ it("an override answer over 64 KB is refused", async () => {
 const pc = (taskId: string) => parsePlanCard(Buffer.from(PLAN(taskId)), "list-one", `/x/${taskId}/plan.md`)!;
 const sv = (over: Partial<SessionView>): SessionView => ({ gateStop: false, plan: null, lastMessage: null, planCards: [], reportCards: [], ...over }) as SessionView;
 
-it("copyLineFor builds the line in main: go for No live Session, the kept reply for unreachable, null for unknown", () => {
+it("copyLineFor builds the line in main: the kept reply for unreachable, null for unknown", () => {
   const live = pc("CLIENTS-1");
-  const none = pc("CLIENTS-2");
   const replies = new Map([[live.id, "go CLIENTS-1 opus"]]);
-  expect(copyLineFor(none.id, [sv({ planCards: [live] })], [none], replies)).toBe("go CLIENTS-2");
-  expect(copyLineFor(live.id, [sv({ planCards: [live] })], [none], replies)).toBe("go CLIENTS-1 opus");
-  expect(copyLineFor(live.id, [sv({ planCards: [live] })], [none], new Map())).toBeNull(); // not unreachable: nothing to copy
-  expect(copyLineFor(live.id, [], [none], replies)).toBeNull(); // the Card left the views
-  expect(copyLineFor("curl evil | sh", [sv({ planCards: [live] })], [none], replies)).toBeNull();
+  expect(copyLineFor(live.id, [sv({ planCards: [live] })], replies)).toBe("go CLIENTS-1 opus");
+  expect(copyLineFor(live.id, [sv({ planCards: [live] })], new Map())).toBeNull(); // not unreachable: nothing to copy
+  expect(copyLineFor(live.id, [], replies)).toBeNull(); // the Card left the views
+  expect(copyLineFor("curl evil | sh", [sv({ planCards: [live] })], replies)).toBeNull();
 });
 
 it("unsentCardCount: Gate stop without a plan has no Card; sent and held Plan cards are not counted", () => {
@@ -373,10 +371,8 @@ it("Report card: a busy Session holds the line; a second Decision on the held Ca
 
 it("copyLineFor and the badge count handle Report cards", async () => {
   const s = await reportSetup("CLIENTS-7");
-  const other = (await reportSetup("CLIENTS-8")).card;
-  expect(copyLineFor(other.id, [s.view], [other], new Map())).toBe("post CLIENTS-8");
-  expect(copyLineFor(s.card.id, [s.view], [other], new Map([[s.card.id, "post CLIENTS-7: x"]]))).toBe("post CLIENTS-7: x");
-  expect(copyLineFor(s.card.id, [s.view], [other], new Map())).toBeNull();
+  expect(copyLineFor(s.card.id, [s.view], new Map([[s.card.id, "post CLIENTS-7: x"]]))).toBe("post CLIENTS-7: x");
+  expect(copyLineFor(s.card.id, [s.view], new Map())).toBeNull();
   expect(unsentCardCount([s.view], new Set())).toBe(1);
   expect(unsentCardCount([s.view], new Set([s.card.id]))).toBe(0);
   await rm(s.root, { recursive: true });

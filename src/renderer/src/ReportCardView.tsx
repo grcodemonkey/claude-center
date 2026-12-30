@@ -10,8 +10,6 @@ export type ReportSend = Pick<ReportDecisionRequest, "action" | "text">;
 
 type Props = {
   card: ReportCard;
-  /** false = the Card is under "No live Session": it only offers Copy reply. */
-  live: boolean;
   /** The reducer's `modify` mode is the post-with-edits box, `ask` is the fix box. */
   state: CardState;
   dispatch: (a: CardAction) => void;
@@ -30,7 +28,7 @@ const Link = ({ href, children }: { href: string | null; children: string }) =>
     <span className="none">none</span>
   );
 
-export function ReportCardView({ card, live, state, dispatch, status, held, replyText, onSend }: Props) {
+export function ReportCardView({ card, state, dispatch, status, held, replyText, onSend }: Props) {
   const textBox = useRef<HTMLTextAreaElement>(null);
   const [note, setNote] = useState("");
   const locked = status === "sent" || status === "unreachable" || status === "pending" || held;
@@ -51,7 +49,6 @@ export function ReportCardView({ card, live, state, dispatch, status, held, repl
     keys.current = { post, open, sendBox, close: () => dispatch({ type: "close" }) };
   });
   useEffect(() => {
-    if (!live) return;
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       if (e.defaultPrevented || e.repeat) return;
@@ -72,7 +69,7 @@ export function ReportCardView({ card, live, state, dispatch, status, held, repl
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [live]);
+  }, []);
 
   const line = held ? HELD_LINE : status && PLAN_STATUS_LINE[status];
   return (
@@ -110,19 +107,17 @@ export function ReportCardView({ card, live, state, dispatch, status, held, repl
           {line}
           {note && ` ${note}`}
         </p>
-        {(!live || (status === "unreachable" && replyText)) && (
+        {status === "unreachable" && replyText && (
           <div className="buttons">
             <ReplyButtons cardId={card.id} onNote={setNote} />
           </div>
         )}
-        {live && (
-          <div className="buttons">
-            <KeyButton id="post" label="Post" k="P" onClick={post} disabled={locked} primary />
-            <KeyButton id="post-edits" label="Post with edits" k="E" onClick={() => open("modify")} disabled={locked} />
-            <KeyButton id="fix-pr" label="Fix PR" k="F" onClick={() => open("ask")} disabled={locked} />
-          </div>
-        )}
-        {live && mode !== null && (
+        <div className="buttons">
+          <KeyButton id="post" label="Post" k="P" onClick={post} disabled={locked} primary />
+          <KeyButton id="post-edits" label="Post with edits" k="E" onClick={() => open("modify")} disabled={locked} />
+          <KeyButton id="fix-pr" label="Fix PR" k="F" onClick={() => open("ask")} disabled={locked} />
+        </div>
+        {mode !== null && (
           <div className="text-box">
             <label htmlFor="report-text">{mode === "ask" ? "What to fix in the PR" : "Your edits to the comment"}</label>
             <textarea id="report-text" ref={textBox} rows={4} disabled={locked} value={state.text} onChange={(e) => dispatch({ type: "text", value: e.target.value })} />

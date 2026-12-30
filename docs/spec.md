@@ -158,9 +158,8 @@ Rules:
 4. A Plan card needs its Plan file to exist in the folder. Read the newest `<ID>-revN-plan.md` when one
    exists. Parse `# <ID> — <task name>`, the task URL, and the sections of the plan template (Approach,
    Changes, Evidence, Route, Build model, Size, Risks, Open questions).
-5. A Work list with no `Session:` line, or whose Session is not live, shows its Cards under
-   "No live Session". Those Cards offer only **Copy reply** (the grammar line to the clipboard) and
-   **Open Warp**.
+5. A Work list with no `Session:` line, or whose Session is not live, shows no Cards: Jeremy
+   does not work on that project now. The Cards come back when /work-list starts again and writes the line.
 6. Two Work lists can link to one Session; show the Cards of both.
 
 ### `decision-record`
@@ -355,7 +354,7 @@ The gate and skill files stay in `~/.claude/`; they are not in this repo.
 6. A Gate stop shows one Gate card; **⌘⏎** approves it with the recommended answers, and the gate then
    allows the next Edit.
 7. A Turn end with a Decisions block shows one Block card; it sends when every line has an answer.
-8. A Work list with no live Session shows its Cards with **Copy reply** only.
+8. A Work list with no live Session shows no Cards.
 9. A `Write` or `Edit` by Claude to `~/.claude-center/` is refused.
 
 ## Risks
@@ -367,7 +366,7 @@ The gate and skill files stay in `~/.claude/`; they are not in this repo.
 - [medium] `state.md` is written by the model and drifts. Mitigation: exact Phase match, columns by
   header, fixtures from real files; other rows make no Card.
 - [medium] A `/clear` changes the session id, and the `Session:` line is stale until the next start.
-  Mitigation: the skill writes it at each start; a stale link shows the Cards under "No live Session".
+  Mitigation: the skill writes it at each start; a stale link hides the Cards until then.
 - [medium] The registry format and its `status` values are internal (`shell` appeared in 2.1.341).
   Mitigation: parse defensively; an unknown status counts as `busy` (hold, do not send).
 - [low] Bash deny patterns are easy to bypass. Accepted: the threat is accident, not attack.

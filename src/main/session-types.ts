@@ -71,8 +71,6 @@ export type ReportCard = {
   timeEntry: string | null;
 };
 
-export const isReportCard = (c: PlanCard | ReportCard): c is ReportCard => "reportPath" in c;
-
 export type SessionView = Omit<Session, "name"> & {
   label: string;
   planPath: string;

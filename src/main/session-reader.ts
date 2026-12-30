@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { parseDecisionsBlock } from "./decisions-block";
 import { parseGatePlan, type ParsedGatePlan } from "./gate-plan";
 import type { DecisionRecord } from "./decision-sender";
-import { listWorkLists, noLiveSessionCards, planCardsFor, reportCardsFor, type WorkList } from "./work-list-reader";
+import { listWorkLists, planCardsFor, reportCardsFor, type WorkList } from "./work-list-reader";
 import type { Session, SessionView } from "./session-types";
 
 export type { Session, SessionView };
@@ -221,11 +221,6 @@ function readPlan(path: string): GatePlanFile | null {
 }
 
 const workListDir = (home: string) => join(home, ".claude", "plans", "work-list");
-
-/** Plan and Report cards of Work lists with no `Session:` line or no live Session ("No live Session"). */
-export function listNoLiveSessionCards(views: SessionView[], home = homedir()) {
-  return noLiveSessionCards(listWorkLists(workListDir(home)), new Set(views.map((v) => v.sessionId)));
-}
 
 export function listSessions(home = homedir()): SessionView[] {
   const views: SessionView[] = [];

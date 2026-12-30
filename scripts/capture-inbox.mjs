@@ -188,13 +188,14 @@ try {
     // Sidebar and card match the fixture.
     await page.getByText("Project Alpha · Sign in by email link").waitFor();
     const side = await text("nav");
-    for (const t of ["WAITING FOR YOU · 12", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "No live Session", "DEMO-201 — Archive old exports", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
+    for (const t of ["WAITING FOR YOU · 12", "WORKING · 3", "Project Alpha · waiting 12 min", "Project Zeta · waiting 8 min", "Plan gate", "Your turn", "Project Delta", "working · 20 min", "Project Epsilon", "idle · 40 min"])
       assert.ok(side.includes(t), `deck shows "${t}"`);
+    assert.ok(!side.includes("DEMO-201"), "a Work list with no live Session shows no Card");
     const at = (n) => side.indexOf(`Project ${n}`);
     assert.ok(at("Alpha") < at("Zeta") && at("Zeta") < at("Beta") && at("Beta") < at("Gamma") && at("Gamma") < at("Theta"), "oldest group first, Gate stops and Turn ends together");
     assert.ok(at("Epsilon") > side.indexOf("WORKING"), "a new Session with no assistant message stays under Working");
     assert.ok(at("Eta") > side.indexOf("WORKING"), "an idle Session with no Decisions block stays under Working");
-    assert.equal(await page.locator("nav li button").count(), 13, "only Cards are buttons: 5 + 5 + 2 Report cards live, 1 under No live Session");
+    assert.equal(await page.locator("nav li button").count(), 12, "only Cards are buttons: 5 + 5 + 2 Report cards");
     const card = await text("main");
     for (const t of ["Plan gate · waiting 12 min", "RISKS · 2", "OPEN QUESTIONS · 2", "Recommended: 15 minutes", "Accepted", "RECOMMENDATIONS · 2"])
       assert.ok(card.includes(t), `card shows "${t}"`);
@@ -247,7 +248,7 @@ try {
 
     const badge = await app.evaluate(({ app }) => app.getBadgeCount());
     writeFileSync(join(opt.out, "badge-count.txt"), `app.getBadgeCount() = ${badge}\n`);
-    // Badge = 3 Gate stops + 2 Turn ends + 3 Plan cards of Theta + 2 of Kappa + 2 Report cards of Lambda (none held); the Plan card of a Session that is not live is not counted.
+    // Badge = 3 Gate stops + 2 Turn ends + 3 Plan cards of Theta + 2 of Kappa + 2 Report cards of Lambda (none held); a Work list with no live Session has no Card.
     assert.equal(badge, 12, "Dock badge = Cards not yet sent");
 
     // ===== #8: Go, Overrides, Ask, and Modify =====
@@ -599,23 +600,6 @@ try {
     assert.ok(await page.locator("#go").isDisabled(), "a sent Card is locked");
     writeFileSync(join(opt.out, "plan-wake-lines.txt"), thetaLines.join("\n") + "\n");
     await page.screenshot({ path: shot("17-plan-cards-sent-after") });
-
-    // A Card under No live Session: Copy reply and Open Warp only.
-    await page.getByRole("button", { name: /DEMO-201/ }).click();
-    await page.getByRole("heading", { name: "DEMO-201 — Archive old exports" }).waitFor();
-    assert.equal(await page.locator("#go").count(), 0, "no Go on a Card with no live Session");
-    const clip2 = await app.evaluate(({ clipboard }) => clipboard.readText());
-    try {
-      await page.getByRole("button", { name: "Copy reply", exact: true }).click();
-      await page.getByText("Copied").waitFor();
-      assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), "go DEMO-201");
-      await page.getByRole("button", { name: "Copy reply and open Warp" }).click();
-      await page.waitForTimeout(300);
-      assert.equal((await app.evaluate(() => globalThis.openedPaths)).at(-1), "/Applications/Warp.app");
-    } finally {
-      await app.evaluate(({ clipboard }, saved) => clipboard.writeText(saved), clip2);
-    }
-    await page.screenshot({ path: shot("18-no-live-session-after") });
 
     // ===== #38: Report cards, keyboard only =====
     const lambdaWake = async (n) => {

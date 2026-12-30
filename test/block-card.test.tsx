@@ -112,7 +112,7 @@ it("groups a selection by Session in deck order and applies the single-go rule t
   const a = plan("X-1");
   const b = plan("X-2");
   const c = plan("X-3", [{ question: "Tax?", recommended: null }]);
-  const deck = buildDeck([view({ sessionId: "s1", openDecisions: [], lastMessage: null, planCards: [a, b] }), view({ sessionId: "s2", openDecisions: [], lastMessage: null, planCards: [c] })], []);
+  const deck = buildDeck([view({ sessionId: "s1", openDecisions: [], lastMessage: null, planCards: [a, b] }), view({ sessionId: "s2", openDecisions: [], lastMessage: null, planCards: [c] })]);
   const groups = groupSelection(deck, [c.id, b.id, a.id]);
   expect(groups.map((g) => [g.sessionId, g.cards.map((x) => x.taskId)])).toEqual([["s1", ["X-1", "X-2"]], ["s2", ["X-3"]]]);
   expect(selectionOverrides([a, b], { [b.id]: { overrides: { 0: "per line" }, mode: null, text: "" } })).toEqual([{ cardId: b.id, question: "Round?", answer: "per line" }]);
@@ -122,7 +122,7 @@ it("groups a selection by Session in deck order and applies the single-go rule t
 
 it("marks a selected Plan card in the deck, for the eye and for a screen reader", () => {
   const a = plan("X-1");
-  const deck = buildDeck([view({ openDecisions: [], lastMessage: null, planCards: [a, plan("X-2")] })], []);
+  const deck = buildDeck([view({ openDecisions: [], lastMessage: null, planCards: [a, plan("X-2")] })]);
   const html = renderToStaticMarkup(<Deck deck={deck} selectedKey={a.id} now={0} marks={{}} waiting={2} picked={[a.id]} onSelect={() => {}} />);
   expect(html.match(/class="row picked"/g)).toHaveLength(1);
   expect(html).toContain("In selection");
@@ -153,7 +153,7 @@ it("sends only when an answer completes the set for the first time", () => {
 it("names a selected Card that is not in a live group any more", () => {
   const a = plan("X-1");
   const gone = plan("X-9");
-  const deck = buildDeck([view({ openDecisions: [], lastMessage: null, planCards: [a] })], [gone]);
+  const deck = buildDeck([view({ openDecisions: [], lastMessage: null, planCards: [a] })]);
   expect(droppedSelection(deck, [a.id, gone.id, "plan:nope"])).toEqual([gone.id, "plan:nope"]);
   expect(droppedSelection(deck, [a.id])).toEqual([]);
 });

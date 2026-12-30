@@ -2,8 +2,8 @@ import { readFileSync, cpSync, mkdirSync, mkdtempSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { listNoLiveSessionCards, listSessions } from "../src/main/session-reader";
-import { listWorkLists, noLiveSessionCards, parseWorkListState, planCardsFor, reportCardsFor } from "../src/main/work-list-reader";
+import { listSessions } from "../src/main/session-reader";
+import { listWorkLists, parseWorkListState, planCardsFor, reportCardsFor } from "../src/main/work-list-reader";
 
 const dir = new URL("./fixtures/work-list", import.meta.url).pathname;
 const lists = listWorkLists(dir);
@@ -45,11 +45,9 @@ describe("listWorkLists", () => {
     expect(beta.sessionId).toBeNull();
     expect(beta.planCards).toHaveLength(1);
   });
-  it("links Cards to a live Session; the rest are No live Session", () => {
+  it("links Cards to their Session", () => {
     const sid = alpha.sessionId!;
     expect(planCardsFor(lists, sid)).toHaveLength(2);
-    expect(noLiveSessionCards(lists, new Set([sid])).map((c) => c.taskId)).toEqual(["CLIENTS-201"]);
-    expect(noLiveSessionCards(lists, new Set()).map((c) => c.taskId)).toEqual(["CLIENTS-101", "CLIENTS-106", "CLIENTS-201"]);
   });
   it("a row whose ID cannot name a record file makes no Plan or Report card", () => {
     const d = mkdtempSync(join(tmpdir(), "wl-unsafe-"));
@@ -80,7 +78,7 @@ describe("listWorkLists", () => {
 });
 
 describe("listSessions", () => {
-  it("puts Plan cards on the live Session view and the rest in No live Session", () => {
+  it("puts Plan cards on the live Session view; a Work list with no live Session gives no Card", () => {
     const home = mkdtempSync(join(tmpdir(), "wl-home-"));
     mkdirSync(join(home, ".claude", "sessions"), { recursive: true });
     cpSync(dir, join(home, ".claude", "plans", "work-list"), { recursive: true });
@@ -89,8 +87,7 @@ describe("listSessions", () => {
       JSON.stringify({ pid: process.pid, sessionId: "11111111-1111-4111-8111-111111111111", cwd: "/tmp/alpha", status: "busy" }),
     );
     const views = listSessions(home);
-    expect(views[0].planCards.map((c) => c.taskId)).toEqual(["CLIENTS-101", "CLIENTS-106"]);
-    expect(listNoLiveSessionCards(views, home).map((c) => c.taskId)).toEqual(["CLIENTS-201"]);
+    expect(views.flatMap((v) => v.planCards.map((c) => c.taskId))).toEqual(["CLIENTS-101", "CLIENTS-106"]); // not CLIENTS-201: its list has no Session
   });
 });
 
@@ -145,7 +142,6 @@ describe("Report cards", () => {
     });
     expect(c.markdown).toBe(REPORT);
     expect(reportCardsFor([l], "11111111-1111-4111-8111-111111111111")).toHaveLength(1);
-    expect(noLiveSessionCards([l], new Set()).map((x) => x.id)).toEqual([c.id]);
   });
   it("another phase, or no report file, makes no Card", () => {
     const home = make("| A-1 | reported(late) | x |\n| A-2 | reported | y |\n| A-3 | done | z |", { "A-1-report.md": "# a", "A-3-report.md": "# c" });
@@ -177,6 +173,5 @@ describe("Report cards", () => {
       JSON.stringify({ pid: process.pid, sessionId: "11111111-1111-4111-8111-111111111111", cwd: "/tmp/alpha", status: "busy" }),
     );
     expect(listSessions(home)[0].reportCards.map((c) => c.taskId)).toEqual(["A-1"]);
-    expect(listNoLiveSessionCards(listSessions(home), home)).toEqual([]);
   });
 });

@@ -13,7 +13,7 @@ const card = (over: Partial<ReportCard> = {}): ReportCard => ({
   mergeState: "merged", evidence: ["/tmp/a.png"], timeEntry: "1 hour — Added gift wrap", ...over,
 });
 const html = (over: Partial<Parameters<typeof ReportCardView>[0]> = {}) =>
-  renderToStaticMarkup(<ReportCardView card={card()} live state={initialState} dispatch={() => {}} status={null} held={false} replyText={null} onSend={() => {}} {...over} />);
+  renderToStaticMarkup(<ReportCardView card={card()} state={initialState} dispatch={() => {}} status={null} held={false} replyText={null} onSend={() => {}} {...over} />);
 
 it("shows title, links, merge state, evidence paths, time entry, rendered report, and the three keys", () => {
   const h = html();
@@ -25,22 +25,18 @@ it("shows title, links, merge state, evidence paths, time entry, rendered report
   expect(h).not.toContain("report-text"); // no text box until E or F
 });
 
-it("E and F show the text box; sent, held, and unreachable lock the keys; No live Session offers Copy reply only", () => {
+it("E and F show the text box; sent, held, and unreachable lock the keys", () => {
   expect(html({ state: { ...initialState, mode: "modify" } })).toContain("Your edits to the comment");
   expect(html({ state: { ...initialState, mode: "ask" } })).toContain("What to fix in the PR");
   expect(html({ status: "sent" })).toMatch(/id="post"[^>]*disabled/);
   expect(html({ held: true })).toContain(HELD_LINE);
   expect(html({ status: "unreachable", replyText: "post X-1" })).toContain("Copy reply and open Warp");
-  const none = html({ live: false });
-  expect(none).toContain("Copy reply");
-  expect(none).not.toContain('id="post"');
 });
 
-it("the deck lists a Report card with its Session and under No live Session", () => {
+it("the deck lists a Report card with its Session", () => {
   const v = { pid: 1, sessionId: "s1", cwd: "/w", kind: "interactive", status: "idle", statusSince: 0, messagingSocketPath: null, label: "Alpha", planPath: "", gateStop: false, plan: null, lastMessage: null, openDecisions: [], planCards: [], reportCards: [card()] } as SessionView;
-  const orphan = card({ id: `report:o:X-2:${"b".repeat(64)}`, taskId: "X-2", title: "Archive", list: "o" });
-  const deck = buildDeck([v], [orphan]);
-  expect(deckCards(deck).map((c) => c.card.title)).toEqual(["X-1 — Gift wrap", "X-2 — Archive"]);
-  expect(deckCards(deck).map((c) => c.card.kind)).toEqual(["report", "report"]);
-  expect(renderToStaticMarkup(<Deck deck={deck} selectedKey={null} now={0} marks={{}} waiting={1} onSelect={() => {}} />)).toContain("X-2 — Archive");
+  const deck = buildDeck([v]);
+  expect(deckCards(deck).map((c) => c.card.title)).toEqual(["X-1 — Gift wrap"]);
+  expect(deckCards(deck).map((c) => c.card.kind)).toEqual(["report"]);
+  expect(renderToStaticMarkup(<Deck deck={deck} selectedKey={null} now={0} marks={{}} waiting={1} onSelect={() => {}} />)).toContain("X-1 — Gift wrap");
 });

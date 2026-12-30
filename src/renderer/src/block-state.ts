@@ -16,7 +16,7 @@ export const currentLine = (ds: OpenDecision[], a: Answers, picked: number | nul
 /** A send happens once: when an answer completes the set for the first time. Changing an answer later, or a retry, is a separate act. */
 export const completesSet = (ds: OpenDecision[], prev: Answers, next: Answers): boolean => !blockComplete(ds, prev) && blockComplete(ds, next);
 
-/** Plan cards of a selection, grouped by Session in deck order (one go per Session). "No live Session" Cards cannot be selected. */
+/** Plan cards of a selection, grouped by Session in deck order (one go per Session). */
 export function groupSelection(deck: Pick<Deck, "groups">, picked: readonly string[]): { sessionId: string; cards: PlanCard[] }[] {
   return deck.groups.flatMap((g) => {
     const cards = g.cards.flatMap((c) => (c.plan && picked.includes(c.key) ? [c.plan] : []));
@@ -24,7 +24,7 @@ export function groupSelection(deck: Pick<Deck, "groups">, picked: readonly stri
   });
 }
 
-/** Selected Card ids that are not in a live group (a Session left, or the Card is "No live Session"). A go must not leave them out unseen. */
+/** Selected Card ids that are not in a live group (the Session left). A go must not leave them out unseen. */
 export const droppedSelection = (deck: Pick<Deck, "groups">, picked: readonly string[]): string[] => {
   const live = new Set(deck.groups.flatMap((g) => g.cards.flatMap((c) => (c.plan ? [c.key] : []))));
   return picked.filter((id) => !live.has(id));

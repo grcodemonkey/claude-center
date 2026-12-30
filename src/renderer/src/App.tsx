@@ -15,7 +15,6 @@ import { ReportCardView, type ReportSend } from "./ReportCardView";
 
 export default function App() {
   const [sessions, setSessions] = useState<SessionView[]>([]);
-  const [noLive, setNoLive] = useState<(PlanCard | ReportCard)[]>([]); // Plan and Report cards of Work lists with no live Session
   const [heldIds, setHeldIds] = useState<string[]>([]); // Plan cards whose Wake message waits for the Session
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   // The plan view belongs to one Card (its deck key); selecting another shows that Card.
@@ -30,29 +29,27 @@ export default function App() {
   const [blockAnswers, setBlockAnswers] = useState<Record<string, Answers>>({}); // Block card answers, by Card key
   const [tail, setTail] = useState<{ key: string; markdown: string | null } | null>(null); // the Context tail pane, for one Card
 
-  // Held Card ids and the "No live Session" Cards come with each Session push.
-  const refreshExtras = useCallback(() => {
-    Promise.all([window.api.heldCardIds(), window.api.noLiveCards()])
-      .then(([held, none]) => {
-        setHeldIds(held);
-        setNoLive(none);
-      })
-      .catch((e) => console.warn("card lists failed", e)); // the next push fills them
+  // Held Card ids come with each Session push.
+  const refreshHeld = useCallback(() => {
+    window.api
+      .heldCardIds()
+      .then(setHeldIds)
+      .catch((e) => console.warn("heldCardIds failed", e)); // the next push fills them
   }, []);
   useEffect(() => {
     let pushed = false; // a push is newer than the first list, so the list must not overwrite it
     const off = window.api.onSessionsChanged((list) => {
       pushed = true;
       setSessions(list);
-      refreshExtras();
+      refreshHeld();
     });
     window.api
       .listSessions()
       .then((list) => !pushed && setSessions(list))
       .catch((e) => console.warn("listSessions failed", e)); // the next push fills the list
-    refreshExtras();
+    refreshHeld();
     return off;
-  }, [refreshExtras]);
+  }, [refreshHeld]);
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 30_000); // updates "N min"
     return () => clearInterval(t);
@@ -70,7 +67,7 @@ export default function App() {
 
   // The Card Deck: a sent Gate or Turn end card shows from its snapshot; Plan cards always come from the live list.
   const views = sessions.map((s) => (stays(s.sessionId) ? { ...sent[s.sessionId].view, planCards: s.planCards, reportCards: s.reportCards } : s));
-  const deck = buildDeck(views, noLive);
+  const deck = buildDeck(views);
   const cards = deckCards(deck);
   const selKey = cards.some((c) => c.card.key === selectedKey) ? selectedKey : (cards[0]?.card.key ?? null);
   const sel = cards.find((c) => c.card.key === selKey) ?? null;
@@ -82,7 +79,7 @@ export default function App() {
   if (Object.keys(planStatus).some((id) => !planIds.has(id))) setPlanStatus(keep);
   if (Object.keys(drafts).some((id) => !planIds.has(id))) setDrafts(keep);
   if (planText && !planIds.has(planText.key)) setPlanText(null);
-  const liveIds = new Set(deck.groups.flatMap((g) => g.cards.flatMap((c) => (c.plan ? [c.key] : [])))); // "No live Session" Cards cannot go
+  const liveIds = new Set(deck.groups.flatMap((g) => g.cards.flatMap((c) => (c.plan ? [c.key] : []))));
   if (picked.some((id) => !liveIds.has(id))) setPicked((p) => p.filter((id) => liveIds.has(id)));
   const blockKeys = new Set(cards.flatMap((c) => (c.card.kind === "block" ? [c.card.key] : [])));
   if (Object.keys(blockAnswers).some((k) => !blockKeys.has(k))) setBlockAnswers((p) => Object.fromEntries(Object.entries(p).filter(([k]) => blockKeys.has(k))));
@@ -156,7 +153,7 @@ export default function App() {
         images: await readImages(files), overrides,
       });
       set({ status: r.status === "held" ? "sent" : r.status, replyText: r.status === "unreachable" ? r.replyText : null });
-      if (r.status === "held") refreshExtras(); // the Card shows the held line at once
+      if (r.status === "held") refreshHeld(); // the Card shows the held line at once
     } catch (e) {
       console.warn("send plan decision failed", e);
       set({ status: "error", replyText: null });
@@ -184,7 +181,7 @@ export default function App() {
     try {
       const r = await window.api.sendReportDecision({ sessionId, cardId: card.id, ...req });
       set({ status: r.status === "held" ? "sent" : r.status, replyText: r.status === "unreachable" ? r.replyText : null });
-      if (r.status === "held") refreshExtras();
+      if (r.status === "held") refreshHeld();
     } catch (e) {
       console.warn("send report decision failed", e);
       set({ status: "error", replyText: null });
@@ -210,14 +207,13 @@ export default function App() {
   nav.current = { keys: cards.map((c) => c.card.key), selKey, showPlan };
   const overlay = useRef(false);
   overlay.current = !!tail;
-  const toggle = useRef({ plan: null as PlanCard | null, live: false, decided: false });
+  const toggle = useRef({ plan: null as PlanCard | null, decided: false });
   toggle.current = {
     plan: sel?.card.plan ?? null,
-    live: sel?.session != null,
     decided: !!sel && (!!planStatus[sel.card.key] || heldIds.includes(sel.card.key)),
   };
   const openContext = () => {
-    const sessionId = sel?.session?.sessionId;
+    const sessionId = sel?.session.sessionId;
     if (!sessionId || !selKey) return;
     const key = selKey;
     window.api.contextTail(sessionId).then(
@@ -255,7 +251,7 @@ export default function App() {
       if (nav.current.showPlan) return; // the plan view owns Esc
       if (e.key === "Escape") return boxOpen.current ? undefined : setPicked((p) => (p.length ? [] : p)); // the Card's own Esc closes its box
       if (e.key === "l") ctxOpen.current();
-      else if (e.key === " " && (document.activeElement === document.body || document.activeElement?.matches("nav .row")) && t.plan && t.live && !t.decided) {
+      else if (e.key === " " && (document.activeElement === document.body || document.activeElement?.matches("nav .row")) && t.plan && !t.decided) {
         e.preventDefault(); // Space must not also press the focused deck row
         setSelNote(null);
         setPicked((p) => (p.includes(t.plan!.id) ? p.filter((id) => id !== t.plan!.id) : [...p, t.plan!.id]));
@@ -286,7 +282,7 @@ export default function App() {
       if (heldIds.includes(card.key)) marks[card.key] = "Held";
       else if (st === "sent") marks[card.key] = "Sent";
       else if (st === "unreachable") marks[card.key] = "Not reachable";
-    } else if (session && sent[session.sessionId]) marks[card.key] = "Sent";
+    } else if (sent[session.sessionId]) marks[card.key] = "Sent";
   }
   // Same count as the Dock badge: sent and held Plan cards are decided.
   const decided = new Set([...heldIds, ...Object.entries(planStatus).flatMap(([id, p]) => (p.status === "sent" ? [id] : []))]);
@@ -314,13 +310,12 @@ export default function App() {
           <ReportCardView
             key={sel.card.key}
             card={sel.card.report}
-            live={sel.session !== null}
             state={drafts[sel.card.key] ?? initialState}
             dispatch={draftDispatch(sel.card.key)}
             status={planStatus[sel.card.key]?.status ?? null}
             held={heldIds.includes(sel.card.key)}
             replyText={planStatus[sel.card.key]?.replyText ?? null}
-            onSend={(req) => sel.session && void sendReport(sel.session.sessionId, sel.card.report!, req)}
+            onSend={(req) => void sendReport(sel.session.sessionId, sel.card.report!, req)}
           />
         ) : sel.card.plan ? (
           showPlan ? (
@@ -329,7 +324,6 @@ export default function App() {
             <PlanCardView
               key={sel.card.key}
               card={sel.card.plan}
-              live={sel.session !== null}
               state={drafts[sel.card.key] ?? initialState}
               dispatch={draftDispatch(sel.card.key)}
               status={planStatus[sel.card.key]?.status ?? null}
@@ -339,7 +333,7 @@ export default function App() {
               selection={{ count: picked.length, onGo: () => void goSelection() }}
               note={selNote}
               onSend={(req, files) =>
-                sel.session && void sendPlan(sel.session.sessionId, [sel.card.plan!], req, req.overrides.map((o) => ({ cardId: sel.card.key, ...o })), files)
+                void sendPlan(sel.session.sessionId, [sel.card.plan!], req, req.overrides.map((o) => ({ cardId: sel.card.key, ...o })), files)
               }
             />
           )
@@ -374,7 +368,7 @@ export default function App() {
             }
           />
         )}
-        {sel?.session && !showPlan && !(tail && tail.key === selKey) && (
+        {sel && !showPlan && !(tail && tail.key === selKey) && (
           <footer className="actions context-key">
             <KeyButton id="open-context" label="Context" k="L" onClick={openContext} disabled={false} />
           </footer>
